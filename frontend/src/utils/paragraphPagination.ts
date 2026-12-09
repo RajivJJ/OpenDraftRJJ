@@ -58,6 +58,45 @@ export function sliceParagraphRuns<T extends { text: string; isBreak?: boolean; 
   return out;
 }
 
+/** Where a page turn may fall inside one dialogue paragraph, and what each side holds. */
+export interface SentenceSplit {
+  /** Offset in the (marked) text where the continuation begins. */
+  end: number;
+  /** Lines staying on this page — wrapped exactly as the unsplit paragraph wraps them. */
+  head: ParagraphLine[];
+  /** Lines carried over, rewrapped from the sentence start. Offsets are into the whole text. */
+  tail: ParagraphLine[];
+}
+
+const SENTENCE_END = /[.!?]["'’”)\]]*(?=\s|$)[ \t]*(?:\n)?/g;
+
+/**
+ * Every sentence ending a speech that fits on a page could turn at, in
+ * order — Final Draft's "break dialogue at sentences". Unlike
+ * paragraphFragments, nothing is cut unless the page actually turns here,
+ * so an unsplit speech keeps its normal wrapping.
+ *
+ * Shared by the editor's computeBreaks and the PDF exporter so both turn the
+ * page on the same sentence and draw the same lines on each side of it.
+ */
+export function sentenceSplits(text: string, cpl: number): SentenceSplit[] {
+  const out: SentenceSplit[] = [];
+  for (const match of text.matchAll(SENTENCE_END)) {
+    const end = match.index + match[0].length;
+    if (end >= text.length) break;
+    const head = paragraphLines(text.slice(0, end), cpl);
+    if (head.at(-1)?.from === end) head.pop();
+    const tail = paragraphLines(text.slice(end), cpl).map((line) => ({
+      from: line.from + end,
+      to: line.to + end,
+      text: line.text,
+    }));
+    if (head.length === 0 || tail.length === 0) continue;
+    out.push({ end, head, tail });
+  }
+  return out;
+}
+
 /** Only oversized paragraphs use fragments. Every group has at least two
  * visual lines, with sentence boundaries preferred over the fallback grid. */
 export function paragraphFragments(

@@ -849,15 +849,21 @@ function mergeDualDialogue(nodes: TipTapNode[]): TipTapNode[] {
         }
       }
 
-      // Find previous dialogue group in result (walk backwards to find character)
+      // The left column is the ONE speech just before the caret: walk back to
+      // its character cue and stop there. Earlier speeches in the same run of
+      // dialogue (KAI, then MEI, then BRAD ^STEVE) stay where they are — the
+      // spec pairs only the immediately preceding block.
       const leftCol: TipTapNode[] = [];
       while (result.length > 0) {
         const last = result[result.length - 1];
-        if (DIALOGUE_TYPES.has(last.type)) {
-          leftCol.unshift(result.pop()!);
-        } else {
-          break;
-        }
+        if (!DIALOGUE_TYPES.has(last.type)) break;
+        leftCol.unshift(result.pop()!);
+        if (last.type === 'character') break;
+      }
+      if (leftCol.length > 0 && leftCol[0].type !== 'character') {
+        // No cue heads what was collected — not a speech to pair with.
+        result.push(...leftCol);
+        leftCol.length = 0;
       }
 
       if (leftCol.length > 0) {

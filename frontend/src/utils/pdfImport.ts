@@ -691,9 +691,14 @@ export function screenplayFromPdfPages(pages: PdfPageText[]): ParsedPdfScreenpla
           } else if (cur?.type === 'dialogue' && (
             line.paragraphStart === false
             || (!gapBefore && !resumes && !(prev && kindOf(prev, g) === 'dialogue' && endedParagraph(prev, line, 'dialogue')))
-            || (resumes && !/[.!?…"'”’)\]-]$/.test(elementText(cur))))) {
-            // Wrapped lines of one speech — or, across a page, a sentence that
-            // a (MORE) broke in the middle.
+            || resumes)) {
+            // Wrapped lines of one speech — or, across a page, the same
+            // paragraph carried on under a (MORE)/CONT'D. Final Draft, and this
+            // app's own exporter, turn a speech at the end of a sentence, so
+            // finished punctuation above the turn does not mean a new
+            // paragraph; a PDF cannot say whether one began there, and a page
+            // turning exactly on a paragraph break inside dialogue is the rare
+            // case.
             cur.lines.push(text);
           } else {
             start({ type: 'dialogue', lines: [text] }, line);

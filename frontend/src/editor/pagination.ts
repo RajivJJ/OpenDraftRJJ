@@ -8,7 +8,7 @@ import { resolveMoresContds } from '../stores/editorStore';
 import { elementIdOf as getElementId, singleLine } from '../utils/nodeText';
 // Line counting lives with the PDF exporter's word wrapper — the two must
 // agree exactly or the editor paginates differently from the exported file.
-import { SPLIT_PARAGRAPH_TYPES, paragraphFragments, originalTextOffset } from '../utils/paragraphPagination';
+import { SPLIT_PARAGRAPH_TYPES, paragraphFragments, originalTextOffset, sentenceSplits } from '../utils/paragraphPagination';
 import { getTextLines } from '../utils/wrapText';
 import { fontScaleOf, scaledCpl } from '../utils/fontScale';
 import { DEFAULT_SPACE_BEFORE, buildSpaceBefore, getSpaceBefore, type SpaceBeforeSource } from '../utils/elementSpacing';
@@ -987,6 +987,8 @@ function computeBreaksUnlabelled(
         if (remaining >= charLines + MIN_DL) {
           let fittedLines = charLines;
           let fittedDL = 0;
+          /** The paragraph the page ran out inside, if it did. */
+          let stoppedAt = -1;
           /**
            * Every paragraph boundary the page could still afford, in the order
            * the page fills. The last one is the fullest page; the earlier ones
@@ -1009,6 +1011,7 @@ function computeBreaksUnlabelled(
               remaining = room;
               candidates.push({ lastNode: j, lines: fittedLines, dl: fittedDL, notes: fittedNotes });
             } else {
+              stoppedAt = j;
               break;
             }
           }
@@ -1032,15 +1035,44 @@ function computeBreaksUnlabelled(
             if (cand.dl >= MIN_DL && linesAfter(cand.lastNode) >= MIN_DL) { chosen = cand; break; }
           }
 
-          if (chosen) {
-            lineCount += chosen.lines;
-            const committed = chosen.notes;
-            const splitIdx = chosen.lastNode + 1;
+          // Final Draft breaks dialogue at sentences: a paragraph that does not
+          // fit can turn the page after any sentence that leaves two lines of
+          // dialogue on each side. Without this a long speech that would fit on
+          // a full page moved down whole, leaving the bottom of the page blank
+          // and the page count long. Oversized speeches are already cut into
+          // fragments, and a paragraph carrying a printing note keeps the
+          // paragraph-boundary rule so the note stays with its reference.
+          let sentence: { at: number; head: number; tail: number; end: number } | null = null;
+          if (!oversizedSpeech && stoppedAt >= 0) {
+            const dn = nodes[stoppedAt];
+            if (dn.typeName === 'dialogue' && !dn.continuation && dn.contentOffset === undefined
+                && notesFor(stoppedAt, stoppedAt).length === 0) {
+              const splits = sentenceSplits(dn.text, charsPerLine(dn.typeName, scale));
+              for (let s = splits.length - 1; s >= 0; s--) {
+                const sp = splits[s];
+                const headLines = sp.head.length * dn.lineMul;
+                // (MORE) needs its own line under the head of the speech.
+                if (fittedLines + dn.spaceBefore + headLines + contdLine > remaining) continue;
+                if (fittedDL + sp.head.length < MIN_DL) continue;
+                if (sp.tail.length + linesAfter(stoppedAt) < MIN_DL) continue;
+                sentence = { at: stoppedAt, head: headLines, tail: sp.tail.length * dn.lineMul, end: sp.end };
+                break;
+              }
+            }
+          }
+
+          if (chosen || sentence) {
+            const committed = sentence ? fittedNotes : chosen!.notes;
+            const splitIdx = sentence ? sentence.at : chosen!.lastNode + 1;
             const splitNode = splitIdx < nodes.length ? nodes[splitIdx] : nodes[blockEnd];
+            lineCount += sentence ? fittedLines + splitNode.spaceBefore + sentence.head : chosen!.lines;
             breaks.push({
               nodeIndex: Math.min(splitIdx, nodes.length - 1),
               offset: splitNode.offset,
               nodeSize: splitNode.nodeSize,
+              ...(sentence
+                ? { contentOffset: originalTextOffset(plan, splitNode.sourceIndex, sentence.end) }
+                : {}),
               pageNumber, linesOnPage: lineCount,
               isDialogueSplit: true,
               // One line by definition — this becomes the (MORE)/(CONT'D)
@@ -1072,7 +1104,9 @@ function computeBreaksUnlabelled(
             for (let j = splitIdx; j <= blockEnd && j < nodes.length; j++) {
               const dn = nodes[j];
               const ownNotes = notesFor(j, j);
-              const add = j === pageFirst ? linesOf(dn) : dn.spaceBefore + linesOf(dn);
+              // The paragraph turned inside: only its rewrapped tail is on this page.
+              const own = sentence && j === sentence.at ? sentence.tail : linesOf(dn);
+              const add = j === pageFirst ? own : dn.spaceBefore + own;
               const moreLines = oversizedSpeech && j < blockEnd ? contdLine : 0;
               if (lineCount + add + moreLines > capacityWith(ownNotes) && j > pageFirst) {
                 breaks.push({

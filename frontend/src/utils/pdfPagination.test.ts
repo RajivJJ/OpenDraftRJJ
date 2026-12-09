@@ -905,3 +905,36 @@ describe('a script set at another font size (#270)', () => {
     expect(disagree).toEqual([]);
   });
 });
+
+describe('a speech turns the page at a sentence, as Final Draft does', () => {
+  // Action fills most of the page, then a one-paragraph speech of numbered
+  // sentences arrives that would fit on a fresh page but not in what is left.
+  const sentences = Array.from({ length: 12 }, (_, i) => `S${String(i).padStart(2, '0')} the rain hits the neon glass again.`).join(' ');
+  const filler = Array.from({ length: 14 }, (_, i) => tagged('action', i, 'She moves through the crowd without looking back at the signs above.'));
+  const json = doc(...filler, block('character', 'MEI'), block('dialogue', sentences));
+
+  it('splits inside the paragraph on screen, after a sentence', () => {
+    const { breaks } = computeBreaks(pmDoc(json), DEFAULT_PAGE_LAYOUT, activeTemplateHints());
+    const split = breaks.find((b) => b.isDialogueSplit);
+    expect(split?.nodeIndex).toBe(15);
+    expect(split?.contentOffset).toBeGreaterThan(0);
+    expect(sentences.slice(0, split!.contentOffset)).toMatch(/\.\s*$/);
+  });
+
+  it('draws the same sentence at the top of the next sheet, under MORE and CONT\'D', async () => {
+    const { breaks } = computeBreaks(pmDoc(json), DEFAULT_PAGE_LAYOUT, activeTemplateHints());
+    const split = breaks.find((b) => b.isDialogueSplit)!;
+    const firstCarried = sentences.slice(split.contentOffset).slice(0, 3); // e.g. "S07"
+    await exportPDF(json, 'Split', DEFAULT_PAGE_LAYOUT);
+    const more = draws.find((d) => d.text === "(MORE)");
+    const contd = draws.find((d) => /MEI \(CONT'D\)/.test(d.text));
+    expect(more?.page).toBe(1);
+    expect(contd?.page).toBe(2);
+    const carried = draws.find((d) => d.text.startsWith(firstCarried));
+    expect(carried?.page).toBe(2);
+    // Nothing of the speech after the turn is drawn on page 1.
+    const lastOnOne = sentences.slice(0, split.contentOffset).trim().split(' ').at(-1)!;
+    expect(draws.some((d) => d.page === 1 && d.text.includes(firstCarried))).toBe(false);
+    expect(draws.some((d) => d.page === 1 && d.text.includes(lastOnOne))).toBe(true);
+  });
+});

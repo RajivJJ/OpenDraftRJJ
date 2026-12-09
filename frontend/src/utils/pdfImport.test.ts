@@ -166,11 +166,25 @@ describe('the export golden scripts survive PDF and back', () => {
     return [`${n.type}:${text}${number}`];
   });
 
+  /** Consecutive dialogue paragraphs as one, for the case a PDF cannot tell apart. */
+  const joinDialogue = (v: string[]): string[] => v.reduce<string[]>((out, item) => {
+    const last = out.at(-1);
+    if (last?.startsWith('dialogue:') && item.startsWith('dialogue:')) out[out.length - 1] = `${last} ${item.slice(9)}`;
+    else out.push(item);
+    return out;
+  }, []);
+
   for (const name of ['feature', 'split-speech', 'dual-dialogue', 'revisions', 'locked-omitted-scenes', 'multicam-sitcom']) {
     it(name, async () => {
       const source = parseFountain(readFileSync(new URL(`./__snapshots__/exportGolden/${name}.fountain`, import.meta.url), 'utf8'));
       const { doc } = await roundTrip(source, { sceneNumbersVisible: true });
-      expect(visible(doc.content ?? [])).toEqual(visible(source.content ?? []));
+      // A PDF cannot say whether a speech carried over a (MORE) went on with
+      // the same paragraph or began a new one. Speeches turn at sentences, so
+      // the reader joins them; a page that turned exactly on a paragraph break
+      // inside dialogue (this golden's case) comes back as one paragraph.
+      // Every word must still come back, in order, under the same speaker.
+      const norm = name === 'split-speech' ? joinDialogue : (v: string[]) => v;
+      expect(norm(visible(doc.content ?? []))).toEqual(norm(visible(source.content ?? [])));
     });
   }
 });

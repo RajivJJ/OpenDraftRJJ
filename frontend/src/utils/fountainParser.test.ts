@@ -247,3 +247,40 @@ describe('parseFountain — clipboard text', () => {
     expect(nodes.map((n) => n.type)).toEqual(['action', 'action', 'action', 'action']);
   });
 });
+
+describe('parseFountain — dual dialogue pairs only the preceding speech', () => {
+  const cols = (doc: any) => {
+    const dual = doc.content.find((n: any) => n.type === 'dualDialogue');
+    return dual.content.map((col: any) =>
+      col.content.filter((n: any) => n.type === 'character').map((n: any) => n.content[0].text));
+  };
+
+  it('leaves earlier speeches in the same run outside the pair', () => {
+    const doc = parseFountain([
+      'INT. DOJO - NIGHT', '',
+      'KAI', 'First line.', '',
+      'MEI (V.O.)', '(quietly)', 'Second line.', '',
+      'BRAD', 'Left side.', '',
+      'STEVE ^', 'Right side.', '',
+    ].join('\n')) as any;
+    expect(cols(doc)).toEqual([['BRAD'], ['STEVE']]);
+    const types = doc.content.map((n: any) => n.type);
+    expect(types).toEqual([
+      'sceneHeading',
+      'character', 'dialogue',
+      'character', 'parenthetical', 'dialogue',
+      'dualDialogue',
+    ]);
+  });
+
+  it('keeps a parenthetical with its own speaker in the left column', () => {
+    const doc = parseFountain([
+      'KAI', 'Hello.', '',
+      'BRAD', '(shouting)', 'Left side.', '',
+      'STEVE ^', 'Right side.', '',
+    ].join('\n')) as any;
+    const dual = doc.content.find((n: any) => n.type === 'dualDialogue');
+    expect(dual.content[0].content.map((n: any) => n.type)).toEqual(['character', 'parenthetical', 'dialogue']);
+    expect(doc.content[0].type).toBe('character');
+  });
+});

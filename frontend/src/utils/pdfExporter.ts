@@ -50,7 +50,7 @@ import {
 } from './footnotes';
 import { noteEntryLabel } from './noteNumbering';
 import { getTextLines } from './wrapText';
-import { SPLIT_PARAGRAPH_TYPES, paragraphFragments, originalTextOffset, sliceParagraphRuns } from './paragraphPagination';
+import { SPLIT_PARAGRAPH_TYPES, paragraphFragments, originalTextOffset, sliceParagraphRuns, sentenceSplits } from './paragraphPagination';
 import { withElementNumbers, elementNumberOf, numberingRulesOf } from './elementNumbers';
 import { lockedPageOf, lockedPageLabels, type PageAnchor } from './lockedPages';
 import { noteBlockText } from './noteContent';
@@ -1762,6 +1762,8 @@ async function renderPDFAtScale(doc: JSONContent, title: string, layout: PageLay
       nodeIndex: number; sbPt: number; wrapped: TextRun[][]; lines: number; heightPt: number;
       /** The text alone, without the space before: `lines` at the element's pitch. */
       textPt: number; lineHeightPt: number;
+      /** The rest of a paragraph the page turned inside — its number is already drawn. */
+      tailOfSplit?: boolean;
     }
     const measure = (at: number): BlockPart => {
       const n = nodes[at];
@@ -1833,7 +1835,7 @@ async function renderPDFAtScale(doc: JSONContent, title: string, layout: PageLay
         currentY, dNode.typeName, fonts, revisionMarkX, part.lineHeightPt,
       );
       const partLead = (part.lineHeightPt - LINE_HEIGHT_PT) / 2;
-      const partNumber = elementNumberOf(dNode);
+      const partNumber = part.tailOfSplit ? null : elementNumberOf(dNode);
       if (partNumber) drawElementNumber(pdf, partNumber, dIndents[0] * PTS_PER_INCH, currentY + partLead, fonts);
       // A heading kept with the one before it — the scene after an OMITTED —
       // is drawn here, and is numbered like any other.
@@ -1879,18 +1881,59 @@ async function renderPDFAtScale(doc: JSONContent, title: string, layout: PageLay
       let fittedPt = headPt;
       let fittedLines = 0;
       let chosen = -1;
+      let stoppedAt = -1;
       for (let p = speechAt + 1; p < parts.length; p++) {
         addEntries(parts[p]);
         const room = oversizedSpeech && plan
           ? textBottomPt - packFootnotePage(pendingSlices, fittedEntries, linesPerPage).reserve * LINE_HEIGHT_PT
             - currentY - (mc.dialogueBreakContd ? LINE_HEIGHT_PT : 0)
           : remaining;
-        if (fittedPt + parts[p].heightPt > room) break;
+        if (fittedPt + parts[p].heightPt > room) { stoppedAt = p; break; }
         fittedPt += parts[p].heightPt;
         fittedLines += parts[p].lines;
         // The fullest boundary that satisfies both sides wins; a fuller one
         // that would leave a single line behind is passed over for it.
         if (fittedLines >= MIN_DIALOGUE_LINES && linesAfter(p) >= MIN_DIALOGUE_LINES) chosen = p;
+      }
+
+      // Final Draft breaks dialogue at sentences: turn the page inside the
+      // paragraph that did not fit, after the last sentence that leaves two
+      // lines of dialogue on each side. The same rule, and the same wrapping,
+      // as computeBreaks — see sentenceSplits.
+      if (!oversizedSpeech && stoppedAt > speechAt) {
+        const part = parts[stoppedAt];
+        const dNode = nodes[part.nodeIndex];
+        const hasRefs = (plan?.refsByNode.get(dNode.srcIndex)?.length ?? 0) > 0;
+        if (dNode.typeName === 'dialogue' && dNode.fragmentFrom === undefined && !dNode.continuation && !hasRefs) {
+          const text = getPlainText(dNode.runs);
+          const upper = UPPERCASE_TYPES.has(dNode.typeName);
+          const wrapLines = (lines: { from: number; to: number }[]) =>
+            lines.flatMap((line) => wrapForDrawing(sliceParagraphRuns(dNode.runs, line.from, line.to), Infinity, upper));
+          const splits = sentenceSplits(text, charsPerLine(dNode.typeName));
+          for (let s = splits.length - 1; s >= 0; s--) {
+            const sp = splits[s];
+            // (MORE) needs its own line under the head of the speech.
+            const morePt = mc.dialogueBreakContd ? LINE_HEIGHT_PT : 0;
+            if (fittedPt + part.sbPt + sp.head.length * part.lineHeightPt + morePt > remaining) continue;
+            if (fittedLines + sp.head.length < MIN_DIALOGUE_LINES) continue;
+            if (sp.tail.length + linesAfter(stoppedAt) < MIN_DIALOGUE_LINES) continue;
+            const head = wrapLines(sp.head);
+            const tail = wrapLines(sp.tail);
+            parts.splice(stoppedAt, 1,
+              {
+                ...part, wrapped: head, lines: head.length,
+                textPt: head.length * part.lineHeightPt,
+                heightPt: part.sbPt + head.length * part.lineHeightPt,
+              },
+              {
+                ...part, wrapped: tail, lines: tail.length, sbPt: 0, tailOfSplit: true,
+                textPt: tail.length * part.lineHeightPt,
+                heightPt: tail.length * part.lineHeightPt,
+              },
+            );
+            return stoppedAt;
+          }
+        }
       }
       return chosen;
     };
