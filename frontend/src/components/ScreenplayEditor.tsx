@@ -150,6 +150,8 @@ const ESC_OWNERS = '.dialog-overlay, .menu-dropdown, .menu-bar--floating, .smart
   + '.element-picker, .spell-context-menu, .script-context-menu, .search-replace-panel';
 
 /** Shared empty list, so "nothing prints" never re-renders the overlays. */
+/** How often an open script linked to a file checks it for outside changes. */
+const LINKED_FILE_POLL_MS = 1500;
 const NO_FOOTNOTE_PAGES: FootnotePageAssignment[] = [];
 const NO_ENDNOTE_PAGES: EndnotePage[] = [];
 import { HANDWRITING_EVENT } from '../utils/handwriting';
@@ -3851,6 +3853,39 @@ const ScreenplayEditor: React.FC = () => {
       unsub();
     };
   }, [scriptIsLinked, currentScriptId, recheckLinkedFile]);
+
+  // Watch the linked file while the script is open, so a change made by
+  // another program (an agent writing Fountain, another editor, a sync client)
+  // shows up without having to leave the window and come back. A stat every
+  // LINKED_FILE_POLL_MS is all it costs. The reload waits until the file has
+  // held still for one poll, so a writer that saves in several steps is never
+  // read half-written. With edits unsaved here nothing interrupts the typing:
+  // the next save, or coming back to the window, asks which version to keep.
+  useEffect(() => {
+    if (!scriptIsLinked || !currentScriptId || isCollabGuest || collabMode) return;
+    const sid = currentScriptId;
+    let lastSeen: number | null = null;
+    let busy = false;
+    const timer = window.setInterval(async () => {
+      if (busy || document.visibilityState === 'hidden') return;
+      busy = true;
+      try {
+        const lf = await import('../services/linkedFiles');
+        const mtime = await lf.changedOnDiskMtime(sid);
+        if (mtime === null) { lastSeen = null; return; }
+        const settled = mtime === lastSeen;
+        lastSeen = mtime;
+        if (!settled) return;
+        const status = useEditorStore.getState().saveStatus;
+        if (status === 'unsaved' || status === 'error' || status === 'saving') return;
+        lastSeen = null;
+        await recheckLinkedFile();
+      } finally {
+        busy = false;
+      }
+    }, LINKED_FILE_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [scriptIsLinked, currentScriptId, isCollabGuest, collabMode, recheckLinkedFile]);
 
   // --- Flush metadata-only changes to backend ---
   // Store metadata (profiles, relationships, notes, etc.) can change without an

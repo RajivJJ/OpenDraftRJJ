@@ -491,6 +491,33 @@ describe('a file changed outside OpenDraft', () => {
   });
 });
 
+describe('watching an open script for outside changes', () => {
+  it('reports nothing while the file is as OpenDraft last synced it', async () => {
+    const pid = await folderProject('fountain');
+    const id = await newScript(pid, 'Pilot', doc('original'));
+    expect(await lf.changedOnDiskMtime(id)).toBeNull();
+  });
+
+  it('reports the new time once another program writes the file, and nothing after the reload', async () => {
+    const pid = await folderProject('fountain');
+    const id = await newScript(pid, 'Pilot', doc('original'));
+    touch(`${FOLDER}/Pilot.fountain`, 'INT. ROOM - DAY\n\nWritten by another program.\n');
+    const seen = await lf.changedOnDiskMtime(id);
+    expect(seen).toBe(fs.files.get(`${FOLDER}/Pilot.fountain`)!.mtime);
+
+    expect((await lf.syncScriptWithFile(pid, id)).kind).toBe('loaded-from-file');
+    expect(await lf.changedOnDiskMtime(id)).toBeNull();
+  });
+
+  it('stays quiet for a script with no file and for a file that has gone', async () => {
+    expect(await lf.changedOnDiskMtime('no-such-script')).toBeNull();
+    const pid = await folderProject('fountain');
+    const id = await newScript(pid, 'Pilot', doc('original'));
+    fs.files.delete(`${FOLDER}/Pilot.fountain`);
+    expect(await lf.changedOnDiskMtime(id)).toBeNull();
+  });
+});
+
 describe('a drive that goes away', () => {
   it('costs the save nothing: the file is marked pending and written when the drive returns', async () => {
     const pid = await folderProject();

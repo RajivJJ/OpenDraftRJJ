@@ -863,6 +863,27 @@ export async function syncScriptWithFile(
   }
 }
 
+/**
+ * The linked file's modification time when it differs from the last sync, or
+ * null when it is unchanged, missing, or this is not a linked script.
+ *
+ * One stat and no read: cheap enough to poll while the script is open, so an
+ * outside writer (an agent, another editor, a sync client) shows up without
+ * waiting for the window to come back into focus.
+ */
+export async function changedOnDiskMtime(scriptId: string): Promise<number | null> {
+  if (!linkingSupported()) return null;
+  try {
+    const link = await getLink(scriptId);
+    if (!link) return null;
+    const stat = await statPath(link.path);
+    if (!stat.exists || stat.is_dir) return null;
+    return stat.modified_ms !== link.syncedMtime ? stat.modified_ms : null;
+  } catch {
+    return null;
+  }
+}
+
 // ── Linking and unlinking ───────────────────────────────────────────────────
 
 /**
