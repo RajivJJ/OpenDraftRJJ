@@ -56,6 +56,15 @@ import { readAppVersion } from './appVersion';
 const MANIFEST_URL =
   'https://raw.githubusercontent.com/Proteus-Technologies-Private-Limited/OpenDraft/manifest/landing/updates.json';
 
+/**
+ * This build is RJJ Draft, made from a fork. The manifest above announces the
+ * official OpenDraft releases, whose installer shares nothing with this one
+ * but the code; following it would replace RJJ Draft. Updates come from
+ * merging upstream into the fork and rebuilding instead. Left on under the
+ * test runner only, so the upstream tests keep covering the check itself.
+ */
+const UPDATE_CHECKS_ENABLED = import.meta.env.MODE === 'test';
+
 const KEY_LAST_CHECK = 'opendraft:updateLastCheck';
 const KEY_LATEST = 'opendraft:updateLatestSeen';
 const KEY_DISMISSED = 'opendraft:updateDismissedVersion';
@@ -408,6 +417,7 @@ export type CheckOutcome =
  */
 export async function checkForUpdate(force = false): Promise<CheckOutcome> {
   const current = await readAppVersion();
+  if (!UPDATE_CHECKS_ENABLED) return { status: 'up-to-date', version: current };
   if (isWeb() && !force) return { status: 'up-to-date', version: current };
 
   const now = Date.now();
@@ -454,7 +464,7 @@ export async function checkForUpdate(force = false): Promise<CheckOutcome> {
  * competes with opening a script. Safe to call more than once.
  */
 export function scheduleUpdateCheck(): void {
-  if (started || isWeb()) return;
+  if (started || isWeb() || !UPDATE_CHECKS_ENABLED) return;
   started = true;
 
   const run = () => {
