@@ -7,10 +7,11 @@ import { showToast } from '@core/components/Toast';
 // system's colours and comes out blank in the dark theme (core issue #138).
 import Select from '@core/components/Select';
 import {
-  ASSET_STATUSES, ELEMENT_METHODS, PLUGIN_ID, SCENE_METHODS,
-  adrSuggested, elementEntry, formatPages, missingExtraCategories, needsAsset, sceneEntry, sceneKey, sceneTags,
-  suggestionsFor, summarize,
-  type AssetStatus, type BreakdownData, type ElementEntry, type ElementMethod, type ReviewItem, type SceneMethod, type Script, type Suggestion,
+  ANIMATION_METHODS, ASSET_STATUSES, ELEMENT_METHODS, PLUGIN_ID, PRODUCTION_TYPES, SCENE_METHODS,
+  adrSuggested, animatable, elementEntry, elementMethod, formatPages, missingExtraCategories, needsAsset, sceneEntry, sceneKey,
+  sceneMethods, sceneTags, suggestionsFor, summarize,
+  type AnimationMethod, type AssetStatus, type BreakdownData, type ElementEntry, type ElementMethod, type ProductionType,
+  type ReviewItem, type SceneMethod, type Script, type Suggestion,
 } from './model';
 import { addCategories, findInScene, goToScene, readScript, sceneAtCursor, tagSelectionWith, tagWords, writeData } from './script';
 import { normHeading } from './anchors';
@@ -80,12 +81,20 @@ export default function BreakdownPanel({ editor }: { editor: Editor | null }) {
   const suggestions = scene ? suggestionsFor(script, scene, castNames) : [];
   const catOf = (id: string) => script.categories.find((c) => c.id === id);
 
+  const fullCg = script.data.production === 'full-cg';
+  const methodsNow = scene ? sceneMethods(script.data, scene) : [];
+
   const toggleMethod = (m: SceneMethod) => scene && update((d) => {
     const key = sceneKey(scene);
     const cur = d.scenes[key] ?? { methods: [], adr: null };
-    const methods = cur.methods.includes(m) ? cur.methods.filter((x) => x !== m) : [...cur.methods, m];
-    d.scenes[key] = { ...cur, methods };
+    // Start from what the scene shows — a full-CG film's default included —
+    // and mark the result as the writer's own.
+    const shown = sceneMethods(d, scene);
+    const methods = shown.includes(m) ? shown.filter((x) => x !== m) : [...shown, m];
+    d.scenes[key] = { ...cur, methods, set: true };
   });
+
+  const setProduction = (p: ProductionType) => update((d) => { d.production = p; });
 
   const setAdr = (value: string) => scene && update((d) => {
     const key = sceneKey(scene);
@@ -147,9 +156,24 @@ export default function BreakdownPanel({ editor }: { editor: Editor | null }) {
           <Tile value={summary.scenes} label="Scenes" />
           <Tile value={formatPages(summary.eighths)} label="Pages" />
           <Tile value={summary.vfxScenes} label="VFX scenes" />
-          <Tile value={summary.screenScenes} label="Screen stage" />
+          {fullCg
+            ? <Tile value={summary.captureScenes} label="Capture scenes" />
+            : <Tile value={summary.screenScenes} label="Screen stage" />}
           <Tile value={summary.adrScenes} label="ADR" />
           <Tile value={`${summary.assetsApproved}/${summary.assets}`} label="Assets approved" />
+        </div>
+
+        <div className="rjjp-row rjjp-production">
+          <span>This film is</span>
+          <div className="rjjp-chips">
+            {PRODUCTION_TYPES.map((p) => (
+              <button key={p.id} type="button" aria-pressed={script.data.production === p.id}
+                className={`rjjp-chip${script.data.production === p.id ? ' on' : ''}`} onClick={() => setProduction(p.id)}
+                title={p.id === 'full-cg' ? 'Every scene is Full CG and every 3D Asset a CG model, unless you set otherwise' : 'Scenes and elements start with no method'}>
+                {p.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {missing.length > 0 && (
@@ -208,8 +232,8 @@ export default function BreakdownPanel({ editor }: { editor: Editor | null }) {
               <div className="rjjp-title">Shooting method</div>
               <div className="rjjp-chips">
                 {SCENE_METHODS.map((m) => (
-                  <button key={m.id} type="button" aria-pressed={entry.methods.includes(m.id)}
-                    className={`rjjp-chip${entry.methods.includes(m.id) ? ' on' : ''}`} onClick={() => toggleMethod(m.id)}>
+                  <button key={m.id} type="button" aria-pressed={methodsNow.includes(m.id)}
+                    className={`rjjp-chip${methodsNow.includes(m.id) ? ' on' : ''}`} onClick={() => toggleMethod(m.id)}>
                     {m.label}
                   </button>
                 ))}
@@ -231,6 +255,8 @@ export default function BreakdownPanel({ editor }: { editor: Editor | null }) {
                 const el = elementEntry(script.data, tag.id);
                 const cat = catOf(tag.categoryId);
                 const asset = needsAsset(script, tag);
+                const fallback = el.method ? '' : elementMethod(script, tag);
+                const fallbackLabel = fallback ? `${ELEMENT_METHODS.find((m) => m.id === fallback)?.label} · film default` : 'Method…';
                 return (
                   <div key={tag.id} className="rjjp-element">
                     <div className="rjjp-row">
@@ -238,10 +264,20 @@ export default function BreakdownPanel({ editor }: { editor: Editor | null }) {
                       <span className="rjjp-grow rjjp-name" title={cat?.name}>{tag.name || tag.text}</span>
                       <Select className="rjjp-select" value={el.method} aria-label="Method"
                         onChange={(e) => setElement(tag.id, { method: e.target.value as ElementMethod | '' })}>
-                        <option value="">Method…</option>
+                        <option value="">{fallbackLabel}</option>
                         {ELEMENT_METHODS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
                       </Select>
                     </div>
+                    {animatable(script, tag) && (
+                      <div className="rjjp-row rjjp-asset">
+                        <span className="rjjp-hint">Animation</span>
+                        <Select className="rjjp-select rjjp-grow" value={el.anim} aria-label="Animation"
+                          onChange={(e) => setElement(tag.id, { anim: e.target.value as AnimationMethod | '' })}>
+                          <option value="">None / not animated</option>
+                          {ANIMATION_METHODS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                        </Select>
+                      </div>
+                    )}
                     {asset && (
                       <div className="rjjp-row rjjp-asset">
                         <Select className="rjjp-select" value={el.status} aria-label="Asset status"

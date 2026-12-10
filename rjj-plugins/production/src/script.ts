@@ -26,13 +26,13 @@ export function readScript(docJson: Parameters<typeof collectReportScenes>[0]): 
 
 /**
  * Saves the plugin's data in the script — only when it changed, since every
- * write marks the script as edited. A script with no decisions, tags or
- * review items carries nothing.
+ * write marks the script as edited. A live-action script with no decisions,
+ * tags or review items carries nothing.
  */
 export function writeData(data: BreakdownData): void {
   const compact = compactData(data);
   const empty = !Object.keys(compact.scenes).length && !Object.keys(compact.elements).length
-    && !Object.keys(compact.anchors).length && !compact.review.length;
+    && !Object.keys(compact.anchors).length && !compact.review.length && compact.production === 'live';
   const stored = pluginRegistry.getDocumentData(PLUGIN_ID);
   if (empty ? stored === undefined : JSON.stringify(stored) === JSON.stringify(compact)) return;
   pluginRegistry.setDocumentData(PLUGIN_ID, empty ? undefined : compact);

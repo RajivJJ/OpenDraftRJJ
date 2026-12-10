@@ -29,8 +29,24 @@ The plugin's data is kept inside the script by core, so it survives save,
   digital double — or tagged 3D Asset — gets asset status and file fields.
 - **Suggestions** come from the scene's action: words that usually mean work
   in post (explodes, mech, rain, hologram…) and sounds written in capitals
-  (CRASH, SMASH). Character names are skipped. **Tag** makes a real
+  (CRASH, SMASH). Character names, runs of capitals (RJJ FILMS LOGO) and
+  lines written all in capitals (titles, supers) are skipped. **Tag** makes a real
   Production Tag; nothing is kept unless you tag it.
+
+## Full-CG films and performance capture
+
+- **This film is: Live action / Full CG** at the top of the panel. In a
+  full-CG film every scene reads as **Full CG** and every **3D Asset** as a
+  **CG model** unless you set otherwise (the default shows as *film
+  default*), and ADR is never suggested — animation records dialogue in the
+  booth. The dashboard shows **Capture scenes** instead of Screen stage.
+- An animated asset — anything CG, a digital double, AI generated, or tagged
+  3D Asset — gets an **Animation** method: Keyframe, Video mocap, Mocap suit,
+  Facial capture, Performance capture (body + face), AI animation.
+- A character whose animation is captured (video mocap, suit, facial or
+  performance capture) is listed in the **Performance Capture List** report
+  for every scene they speak or appear in, with their speeches and words —
+  the sessions to book. Tag the character by name (e.g. ANIL) as a 3D Asset.
 
 ## Writing in another program (Hermes, a text editor)
 
@@ -62,6 +78,8 @@ Tools → Analytics → Reports, with CSV and PDF export:
 - **VFX Breakdown** — each VFX scene, its shooting method, its elements with
   their methods, and ADR.
 - **Asset List** — every 3D asset once: category, method, status, file, scenes.
+- **Performance Capture List** — each captured performer, scene by scene,
+  with capture type, speeches and words.
 - **Sound Spotting List** — sound, Foley, ambience and music cues by scene,
   plus ADR.
 

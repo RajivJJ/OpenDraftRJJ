@@ -17,6 +17,7 @@
 import type { ReportScene } from '@core/utils/scriptReports';
 import type { TagCategory, TagItem } from '@core/stores/editorStore';
 import type { ReportTable } from '@core/plugins/registry';
+import { characterKey } from '@core/utils/nodeText';
 
 export const PLUGIN_ID = 'rjj-production';
 
@@ -51,6 +52,26 @@ export type ElementMethod = (typeof ELEMENT_METHODS)[number]['id'];
 /** Methods that need something built in 3D. */
 export const ASSET_METHODS: ReadonlySet<string> = new Set(['cg', 'sim', 'digital-double']);
 
+/** What kind of film this is. Full CG changes the defaults: every scene is CG, every 3D asset a CG model. */
+export const PRODUCTION_TYPES = [
+  { id: 'live', label: 'Live action' },
+  { id: 'full-cg', label: 'Full CG' },
+] as const;
+export type ProductionType = (typeof PRODUCTION_TYPES)[number]['id'];
+
+/** How an animated asset — usually a character — gets its performance. */
+export const ANIMATION_METHODS = [
+  { id: 'keyframe', label: 'Keyframe' },
+  { id: 'video-mocap', label: 'Video mocap' },
+  { id: 'suit-mocap', label: 'Mocap suit' },
+  { id: 'facial', label: 'Facial capture' },
+  { id: 'performance', label: 'Performance capture (body + face)' },
+  { id: 'ai-anim', label: 'AI animation' },
+] as const;
+export type AnimationMethod = (typeof ANIMATION_METHODS)[number]['id'];
+/** Methods that need a capture session with the performer. */
+export const CAPTURE_METHODS: ReadonlySet<string> = new Set(['video-mocap', 'suit-mocap', 'facial', 'performance']);
+
 export const ASSET_STATUSES = [
   { id: 'not-started', label: 'Not started' },
   { id: 'modelling', label: 'Modelling' },
@@ -82,6 +103,11 @@ export interface SceneEntry {
   methods: SceneMethod[];
   /** null: follow the suggestion; true/false: the writer's own call. */
   adr: boolean | null;
+  /**
+   * The writer set this scene's methods themselves. Without it a full-CG
+   * film's scene reads as Full CG; with it, exactly `methods` (even none).
+   */
+  set?: boolean;
   /** Where the scene was when last seen, to find it again after the file is rewritten outside. */
   ref?: SceneRef;
 }
@@ -119,6 +145,8 @@ export interface ReviewItem {
 
 export interface ElementEntry {
   method: ElementMethod | '';
+  /** For an animated asset: how it gets its performance. */
+  anim: AnimationMethod | '';
   status: AssetStatus;
   /** Path or name of the asset's file (.usd, .abc, .blend, .hip …). */
   file: string;
@@ -135,14 +163,16 @@ export interface BreakdownData {
   review: ReviewItem[];
   /** How many scenes the script had when last seen; lets a renamed heading be matched by position. */
   count?: number;
+  production: ProductionType;
 }
 
-export const emptyData = (): BreakdownData => ({ v: 1, scenes: {}, elements: {}, anchors: {}, review: [] });
+export const emptyData = (): BreakdownData => ({ v: 1, scenes: {}, elements: {}, anchors: {}, review: [], production: 'live' });
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const sceneMethodIds: ReadonlySet<string> = new Set(SCENE_METHODS.map((m) => m.id));
 const elementMethodIds: ReadonlySet<string> = new Set(ELEMENT_METHODS.map((m) => m.id));
 const statusIds: ReadonlySet<string> = new Set(ASSET_STATUSES.map((s) => s.id));
+const animIds: ReadonlySet<string> = new Set(ANIMATION_METHODS.map((m) => m.id));
 
 /** Whatever the script holds under this plugin, made safe to use. Unknown values are dropped. */
 export function readData(raw: unknown): BreakdownData {
@@ -156,7 +186,7 @@ export function readData(raw: unknown): BreakdownData {
         : [];
       const adr = value.adr === true || value.adr === false ? value.adr : null;
       const ref = readRef(value.ref);
-      out.scenes[key] = ref ? { methods, adr, ref } : { methods, adr };
+      out.scenes[key] = { methods, adr, ...(value.set === true ? { set: true } : {}), ...(ref ? { ref } : {}) };
     }
   }
   if (isObject(raw.anchors)) {
@@ -171,6 +201,7 @@ export function readData(raw: unknown): BreakdownData {
     }
   }
   if (typeof raw.count === 'number' && raw.count >= 0) out.count = Math.floor(raw.count);
+  if (raw.production === 'full-cg') out.production = 'full-cg';
   if (Array.isArray(raw.review)) {
     for (const r of raw.review) {
       if (!isObject(r) || (r.kind !== 'tag' && r.kind !== 'scene') || typeof r.id !== 'string' || typeof r.ref !== 'string') continue;
@@ -182,6 +213,7 @@ export function readData(raw: unknown): BreakdownData {
       if (!isObject(value)) continue;
       out.elements[key] = {
         method: typeof value.method === 'string' && elementMethodIds.has(value.method) ? (value.method as ElementMethod) : '',
+        anim: typeof value.anim === 'string' && animIds.has(value.anim) ? (value.anim as AnimationMethod) : '',
         status: typeof value.status === 'string' && statusIds.has(value.status) ? (value.status as AssetStatus) : 'not-started',
         file: typeof value.file === 'string' ? value.file : '',
       };
@@ -200,14 +232,15 @@ function readRef(raw: unknown): SceneRef | null {
 export function compactData(data: BreakdownData): BreakdownData {
   const out = emptyData();
   for (const [k, s] of Object.entries(data.scenes)) {
-    if (s.methods.length || s.adr !== null) out.scenes[k] = s;
+    if (s.methods.length || s.adr !== null || s.set) out.scenes[k] = s;
   }
   for (const [k, e] of Object.entries(data.elements)) {
-    if (e.method || e.file.trim() || e.status !== 'not-started') out.elements[k] = e;
+    if (e.method || e.anim || e.file.trim() || e.status !== 'not-started') out.elements[k] = e;
   }
   for (const [k, a] of Object.entries(data.anchors)) if (a.length) out.anchors[k] = a;
   out.review = data.review;
   if (data.count !== undefined) out.count = data.count;
+  out.production = data.production;
   return out;
 }
 
@@ -221,7 +254,14 @@ export const sceneEntry = (data: BreakdownData, scene: Pick<ReportScene, 'uid' |
   data.scenes[sceneKey(scene)] ?? { methods: [], adr: null };
 
 export const elementEntry = (data: BreakdownData, tagId: string): ElementEntry =>
-  data.elements[tagId] ?? { method: '', status: 'not-started', file: '' };
+  data.elements[tagId] ?? { method: '', anim: '', status: 'not-started', file: '' };
+
+/** The scene's methods as they apply: its own, or Full CG in a full-CG film. */
+export function sceneMethods(data: BreakdownData, scene: Pick<ReportScene, 'uid' | 'number'>): SceneMethod[] {
+  const own = data.scenes[sceneKey(scene)];
+  if (own && (own.set || own.methods.length)) return own.methods;
+  return data.production === 'full-cg' ? ['full-cg'] : [];
+}
 
 // ── What a scene holds ──────────────────────────────────────────────────────
 
@@ -258,22 +298,35 @@ const is3dCategory = (categories: TagCategory[], categoryId: string) => {
   return !!cat && categoryKey(cat) === '3d asset';
 };
 
+/** The element's method as it applies: its own, or CG model for a 3D Asset in a full-CG film. */
+export function elementMethod(script: Pick<Script, 'categories' | 'data'>, tag: TagItem): ElementMethod | '' {
+  const own = elementEntry(script.data, tag.id).method;
+  if (own) return own;
+  return script.data.production === 'full-cg' && is3dCategory(script.categories, tag.categoryId) ? 'cg' : '';
+}
+
 /** Whether this element has to be built in 3D: its method says so, or it is tagged 3D Asset. */
 export function needsAsset(script: Pick<Script, 'categories' | 'data'>, tag: TagItem): boolean {
-  return ASSET_METHODS.has(elementEntry(script.data, tag.id).method) || is3dCategory(script.categories, tag.categoryId);
+  return ASSET_METHODS.has(elementMethod(script, tag)) || is3dCategory(script.categories, tag.categoryId);
+}
+
+/** Whether the element can be animated, and so has an animation method to choose. */
+export function animatable(script: Pick<Script, 'categories' | 'data'>, tag: TagItem): boolean {
+  const m = elementMethod(script, tag);
+  return m === 'cg' || m === 'digital-double' || m === 'ai-gen' || is3dCategory(script.categories, tag.categoryId);
 }
 
 /** A VFX scene: shot against a screen or extended, or holding any element done in post. */
 export function isVfxScene(script: Script, scene: ReportScene): boolean {
-  if (sceneEntry(script.data, scene).methods.some((m) => VFX_SCENE_METHODS.has(m))) return true;
+  if (sceneMethods(script.data, scene).some((m) => VFX_SCENE_METHODS.has(m))) return true;
   return sceneTags(script, scene).some((t) => {
-    const m = elementEntry(script.data, t.id).method;
+    const m = elementMethod(script, t);
     return (m !== '' && m !== 'practical') || t.categoryId === 'vfx' || is3dCategory(script.categories, t.categoryId);
   });
 }
 
 export const isScreenScene = (script: Script, scene: ReportScene) =>
-  sceneEntry(script.data, scene).methods.some((m) => SCREEN_METHODS.has(m));
+  sceneMethods(script.data, scene).some((m) => SCREEN_METHODS.has(m));
 
 /**
  * Whether the scene's dialogue will likely need ADR: a stage with screens
@@ -282,6 +335,8 @@ export const isScreenScene = (script: Script, scene: ReportScene) =>
  */
 export function adrSuggested(script: Script, scene: ReportScene): boolean {
   if (scene.speakers.length === 0) return false;
+  // Animation records its dialogue in the booth, never on set.
+  if (script.data.production === 'full-cg' && !isScreenScene(script, scene)) return false;
   if (isScreenScene(script, scene)) return true;
   return sceneTags(script, scene).some((t) => ADR_CATEGORY_IDS.has(t.categoryId));
 }
@@ -348,10 +403,19 @@ export function suggestionsFor(script: Pick<Script, 'tags'>, scene: ReportScene,
     const global = new RegExp(pattern.source, 'gi');
     for (const m of scene.action.matchAll(global)) add({ text: m[0], category: 'vfx', method, why });
   }
-  for (const m of scene.action.matchAll(CAPS_WORD)) {
-    const word = m[0].replace(/[-']+$/, '');
-    if (word.length < 3 || CAPS_IGNORE.has(word) || cast.has(word)) continue;
-    add({ text: word, category: 'sound', method: '', why: 'a word in capitals in action is usually a sound cue' });
+  for (const line of scene.action.split('\n')) {
+    // A line with no lower case at all is a title, a super or a logo card, not sound.
+    if (!/\p{Ll}/u.test(line)) continue;
+    const caps = [...line.matchAll(CAPS_WORD)];
+    caps.forEach((m, i) => {
+      const word = m[0].replace(/[-']+$/, '');
+      if (word.length < 3 || CAPS_IGNORE.has(word) || cast.has(word)) return;
+      // Capitals in a row ("RJJ FILMS LOGO", "A HOODED FIGURE") name a thing
+      // or a person; a sound cue stands alone ("Tyres SCREECH and horns BLARE").
+      const gap = (a: RegExpMatchArray, b: RegExpMatchArray) => /^[\s,&-]*$/.test(line.slice(a.index! + a[0].length, b.index!));
+      if ((i > 0 && gap(caps[i - 1], m)) || (i + 1 < caps.length && gap(m, caps[i + 1]))) return;
+      add({ text: word, category: 'sound', method: '', why: 'a word in capitals in action is usually a sound cue' });
+    });
   }
   return out;
 }
@@ -365,6 +429,8 @@ export interface Summary {
   vfxScenes: number;
   screenScenes: number;
   adrScenes: number;
+  /** Scenes needing a capture session for at least one performer. */
+  captureScenes: number;
   assets: number;
   assetsApproved: number;
   byStatus: Record<AssetStatus, number>;
@@ -375,9 +441,35 @@ export function assetList(script: Script): Array<{ tag: TagItem; entry: ElementE
   const out: Array<{ tag: TagItem; entry: ElementEntry; scenes: ReportScene[] }> = [];
   for (const tag of script.tags) {
     if (tag.categoryId === 'cast' || !needsAsset(script, tag)) continue;
-    out.push({ tag, entry: elementEntry(script.data, tag.id), scenes: script.scenes.filter((s) => s.tagIds.has(tag.id)) });
+    out.push({ tag, entry: { ...elementEntry(script.data, tag.id), method: elementMethod(script, tag) }, scenes: scenesWith(script, tag) });
   }
   return out.sort((a, b) => nameOf(a.tag).localeCompare(nameOf(b.tag)));
+}
+
+/** Where an element appears: tagged in the scene, or — for a character — speaking or present there. */
+export function scenesWith(script: Script, tag: TagItem): ReportScene[] {
+  const key = characterKey(nameOf(tag));
+  return script.scenes.filter((s) => s.tagIds.has(tag.id)
+    || s.speakers.some((n) => characterKey(n) === key) || s.present.some((n) => characterKey(n) === key));
+}
+
+export interface CaptureRow { scene: ReportScene; tag: TagItem; method: AnimationMethod; speeches: number; words: number }
+
+/** Every scene each captured performer is in, with their lines there — the sessions to book. */
+export function captureList(script: Script): CaptureRow[] {
+  const rows: CaptureRow[] = [];
+  for (const tag of script.tags) {
+    const anim = elementEntry(script.data, tag.id).anim;
+    if (!anim || !CAPTURE_METHODS.has(anim)) continue;
+    const key = characterKey(nameOf(tag));
+    for (const scene of scenesWith(script, tag)) {
+      let speeches = 0;
+      let words = 0;
+      for (const [name, d] of scene.dialogue) if (characterKey(name) === key) { speeches += d.speeches; words += d.words; }
+      rows.push({ scene, tag, method: anim, speeches, words });
+    }
+  }
+  return rows.sort((a, b) => a.scene.index - b.scene.index || nameOf(a.tag).localeCompare(nameOf(b.tag)));
 }
 
 export function summarize(script: Script): Summary {
@@ -390,6 +482,7 @@ export function summarize(script: Script): Summary {
     vfxScenes: script.scenes.filter((s) => isVfxScene(script, s)).length,
     screenScenes: script.scenes.filter((s) => isScreenScene(script, s)).length,
     adrScenes: script.scenes.filter((s) => needsAdr(script, s)).length,
+    captureScenes: new Set(captureList(script).map((r) => r.scene.index)).size,
     assets: assets.length,
     assetsApproved: byStatus.approved,
     byStatus,
@@ -410,18 +503,18 @@ const categoryName = (categories: TagCategory[], id: string) => categories.find(
 
 export function vfxBreakdownReport(script: Script): ReportTable {
   const rows = script.scenes.filter((s) => isVfxScene(script, s)).map((scene) => {
-    const entry = sceneEntry(script.data, scene);
+    const methods = sceneMethods(script.data, scene);
     const elements = sceneTags(script, scene)
       .filter((t) => !isSoundCategory(script.categories, t.categoryId))
       .map((t) => {
-        const m = elementEntry(script.data, t.id).method;
+        const m = elementMethod(script, t);
         return m ? `${nameOf(t)} (${label(ELEMENT_METHODS, m)})` : nameOf(t);
       });
     return [
       scene.number,
       scene.heading,
       formatPages(scene.eighths),
-      entry.methods.map((m) => label(SCENE_METHODS, m)).join(', '),
+      methods.map((m) => label(SCENE_METHODS, m)).join(', '),
       elements.join('; '),
       needsAdr(script, scene) ? 'Yes' : '',
     ];
@@ -441,11 +534,12 @@ export function assetListReport(script: Script): ReportTable {
   const sum = summarize(script);
   return {
     title: 'Asset List',
-    columns: ['Asset', 'Category', 'Method', 'Status', 'File', 'Scenes'],
+    columns: ['Asset', 'Category', 'Method', 'Animation', 'Status', 'File', 'Scenes'],
     rows: assets.map(({ tag, entry, scenes }) => [
       nameOf(tag),
       categoryName(script.categories, tag.categoryId),
       label(ELEMENT_METHODS, entry.method),
+      label(ANIMATION_METHODS, entry.anim),
       label(ASSET_STATUSES, entry.status),
       entry.file,
       scenes.map((s) => s.number).join(', '),
@@ -467,6 +561,18 @@ export function soundSpottingReport(script: Script): ReportTable {
     columns: ['Scene', 'Heading', 'Type', 'Cue', 'Notes'],
     rows,
     summary: `${rows.length} cues across ${script.scenes.length} scenes`,
+    repeatColumns: 2,
+  };
+}
+
+export function captureReport(script: Script): ReportTable {
+  const rows = captureList(script);
+  const performers = new Set(rows.map((r) => r.tag.id)).size;
+  return {
+    title: 'Performance Capture List',
+    columns: ['Scene', 'Heading', 'Performer', 'Capture', 'Speeches', 'Words'],
+    rows: rows.map((r) => [r.scene.number, r.scene.heading, nameOf(r.tag), label(ANIMATION_METHODS, r.method), r.speeches, r.words]),
+    summary: `${performers} performer${performers === 1 ? '' : 's'} across ${new Set(rows.map((r) => r.scene.index)).size} scenes`,
     repeatColumns: 2,
   };
 }

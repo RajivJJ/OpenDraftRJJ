@@ -7,7 +7,7 @@
 import { FaFilm } from 'react-icons/fa';
 import { pluginRegistry } from '@core/plugins/registry';
 import BreakdownPanel from './BreakdownPanel';
-import { PLUGIN_ID, assetListReport, soundSpottingReport, vfxBreakdownReport } from './model';
+import { PLUGIN_ID, assetListReport, captureReport, soundSpottingReport, vfxBreakdownReport } from './model';
 import { readScript } from './script';
 import { startMaintaining } from './maintain';
 
@@ -19,7 +19,7 @@ const openPanel = () =>
 pluginRegistry.register({
   id: PLUGIN_ID,
   name: 'RJJ Production',
-  version: '0.2.0',
+  version: '0.3.0',
   // Keeps tags and scene decisions attached when the script's file is
   // rewritten by another program (anchors.ts).
   init: (ctx) => {
@@ -39,6 +39,7 @@ pluginRegistry.register({
   reports: [
     { id: 'rjj-vfx-breakdown', label: 'VFX Breakdown', description: 'Every VFX scene: shooting method, elements and how each is done, ADR.', build: (ctx) => vfxBreakdownReport(readScript(ctx.doc)) },
     { id: 'rjj-asset-list', label: 'Asset List', description: 'Each element built in 3D, once: method, status, file and the scenes it is in.', build: (ctx) => assetListReport(readScript(ctx.doc)) },
+    { id: 'rjj-capture-list', label: 'Performance Capture List', description: 'Every scene each motion-captured performer is in, with their speeches and words — the sessions to book.', build: (ctx) => captureReport(readScript(ctx.doc)) },
     { id: 'rjj-sound-spotting', label: 'Sound Spotting List', description: 'Sound effects, Foley, ambience and music by scene, with ADR flags.', build: (ctx) => soundSpottingReport(readScript(ctx.doc)) },
   ],
 });
