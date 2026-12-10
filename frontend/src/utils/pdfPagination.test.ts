@@ -956,7 +956,7 @@ describe('a parenthetical never ends a page above (MORE)', () => {
 
       const { breaks } = computeBreaks(pmDoc(json), DEFAULT_PAGE_LAYOUT, activeTemplateHints());
       for (const b of breaks.filter((x) => x.isDialogueSplit && x.contentOffset === undefined)) {
-        expect(json.content[b.nodeIndex - 1].type).not.toBe('parenthetical');
+        expect(json.content?.[b.nodeIndex - 1]?.type).not.toBe('parenthetical');
       }
 
       await exportPDF(json, 'Beat', DEFAULT_PAGE_LAYOUT);
