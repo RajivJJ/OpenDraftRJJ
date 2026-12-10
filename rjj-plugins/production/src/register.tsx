@@ -9,6 +9,9 @@ import { pluginRegistry } from '@core/plugins/registry';
 import BreakdownPanel from './BreakdownPanel';
 import { PLUGIN_ID, assetListReport, soundSpottingReport, vfxBreakdownReport } from './model';
 import { readScript } from './script';
+import { startMaintaining } from './maintain';
+
+let stopMaintaining: (() => void) | null = null;
 
 const openPanel = () =>
   document.dispatchEvent(new CustomEvent('plugin-panel:open', { detail: { panelId: 'rjj-breakdown' } }));
@@ -16,7 +19,17 @@ const openPanel = () =>
 pluginRegistry.register({
   id: PLUGIN_ID,
   name: 'RJJ Production',
-  version: '0.1.0',
+  version: '0.2.0',
+  // Keeps tags and scene decisions attached when the script's file is
+  // rewritten by another program (anchors.ts).
+  init: (ctx) => {
+    stopMaintaining?.();
+    stopMaintaining = startMaintaining(() => ctx.editor);
+  },
+  destroy: () => {
+    stopMaintaining?.();
+    stopMaintaining = null;
+  },
   panels: [
     { id: 'rjj-breakdown', slot: 'right-sidebar', component: BreakdownPanel, label: 'VFX Breakdown', order: 10 },
   ],

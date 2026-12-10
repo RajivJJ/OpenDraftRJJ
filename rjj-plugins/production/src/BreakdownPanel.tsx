@@ -7,9 +7,10 @@ import {
   ASSET_STATUSES, ELEMENT_METHODS, PLUGIN_ID, SCENE_METHODS,
   adrSuggested, elementEntry, formatPages, missingExtraCategories, needsAsset, sceneEntry, sceneKey, sceneTags,
   suggestionsFor, summarize,
-  type AssetStatus, type BreakdownData, type ElementEntry, type ElementMethod, type SceneMethod, type Script, type Suggestion,
+  type AssetStatus, type BreakdownData, type ElementEntry, type ElementMethod, type ReviewItem, type SceneMethod, type Script, type Suggestion,
 } from './model';
-import { addCategories, findInScene, goToScene, readScript, sceneAtCursor, tagWords, writeData } from './script';
+import { addCategories, findInScene, goToScene, readScript, sceneAtCursor, tagSelectionWith, tagWords, writeData } from './script';
+import { normHeading } from './anchors';
 import './panel.css';
 
 /** Re-reads the script after edits settle, and whenever tags or plugin data change. */
@@ -111,6 +112,30 @@ export default function BreakdownPanel({ editor }: { editor: Editor | null }) {
 
   const adrAuto = scene ? adrSuggested(script, scene) : false;
 
+  const dismiss = (item: ReviewItem) => update((d) => {
+    d.review = d.review.filter((r) => r.id !== item.id);
+    if (item.kind === 'scene') delete d.scenes[item.ref];
+  });
+
+  const retag = (item: ReviewItem) => {
+    if (!tagSelectionWith(editor, item.ref)) { showToast('Select the words in the script first, then press Tag selection.', 'info'); return; }
+    update((d) => { d.review = d.review.filter((r) => r.id !== item.id); });
+  };
+
+  const applyHere = (item: ReviewItem) => scene && update((d) => {
+    const entry = d.scenes[item.ref];
+    if (entry) d.scenes[sceneKey(scene)] = { methods: entry.methods, adr: entry.adr };
+    delete d.scenes[item.ref];
+    d.review = d.review.filter((r) => r.id !== item.id);
+  });
+
+  const findHeading = (heading: string) => {
+    const target = script.scenes.find((s) => normHeading(s.heading) === heading);
+    if (target) choose(target.index);
+    else showToast(`No scene is headed ${heading} now.`, 'info');
+  };
+  const tagName = (id: string) => { const t = script.tags.find((x) => x.id === id); return t ? (t.name || t.text) : id; };
+
   return (
     <div className="rjjp">
       <div className="rjjp-header">VFX Breakdown</div>
@@ -128,6 +153,35 @@ export default function BreakdownPanel({ editor }: { editor: Editor | null }) {
           <div className="rjjp-note">
             Adds the {missing.map((c) => c.name).join(', ')} {missing.length === 1 ? 'category' : 'categories'} to this script's tags.
             <button type="button" className="rjjp-btn" onClick={() => addCategories(missing)}>Add</button>
+          </div>
+        )}
+
+        {script.data.review.length > 0 && (
+          <div className="rjjp-section rjjp-review">
+            <div className="rjjp-title">Needs review · {script.data.review.length}</div>
+            <div className="rjjp-hint">The script changed outside RJJ Draft and these could not be matched again.</div>
+            {script.data.review.map((item) => (
+              <div key={item.id} className="rjjp-element">
+                {item.kind === 'tag' ? (
+                  <>
+                    <div><b>{tagName(item.ref)}</b> <span className="rjjp-hint">· “{item.detail}” not found in {item.heading || 'its scene'}</span></div>
+                    <div className="rjjp-row">
+                      {item.heading && <button type="button" className="rjjp-btn" onClick={() => findHeading(item.heading)}>Go to scene</button>}
+                      <button type="button" className="rjjp-btn" onClick={() => retag(item)} title="Highlight the selected words with this tag">Tag selection</button>
+                      <button type="button" className="rjjp-btn" onClick={() => dismiss(item)}>Dismiss</button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div><b>{item.detail || 'Scene decisions'}</b> <span className="rjjp-hint">· scene {item.heading || ''} not found</span></div>
+                    <div className="rjjp-row">
+                      {scene && <button type="button" className="rjjp-btn" onClick={() => applyHere(item)} title={`Apply to ${scene.heading}`}>Apply to this scene</button>}
+                      <button type="button" className="rjjp-btn" onClick={() => dismiss(item)}>Dismiss</button>
+                    </div>
+                  </>
+                )}
+              </div>
+            ))}
           </div>
         )}
 

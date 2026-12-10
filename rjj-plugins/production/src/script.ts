@@ -11,6 +11,7 @@ import { collectReportScenes, type ReportScene } from '@core/utils/scriptReports
 import { activeTimingOptions } from '@core/utils/scriptTiming';
 import { pluginRegistry } from '@core/plugins/registry';
 import { categoryNamed, PLUGIN_ID, readData, compactData, type BreakdownData, type Script } from './model';
+import { wordMatches, type RestoreTarget } from './anchors';
 
 /** The script as the panel and reports see it, read from a document's JSON. */
 export function readScript(docJson: Parameters<typeof collectReportScenes>[0]): Script {
@@ -23,9 +24,17 @@ export function readScript(docJson: Parameters<typeof collectReportScenes>[0]): 
   };
 }
 
+/**
+ * Saves the plugin's data in the script — only when it changed, since every
+ * write marks the script as edited. A script with no decisions, tags or
+ * review items carries nothing.
+ */
 export function writeData(data: BreakdownData): void {
   const compact = compactData(data);
-  const empty = !Object.keys(compact.scenes).length && !Object.keys(compact.elements).length;
+  const empty = !Object.keys(compact.scenes).length && !Object.keys(compact.elements).length
+    && !Object.keys(compact.anchors).length && !compact.review.length;
+  const stored = pluginRegistry.getDocumentData(PLUGIN_ID);
+  if (empty ? stored === undefined : JSON.stringify(stored) === JSON.stringify(compact)) return;
   pluginRegistry.setDocumentData(PLUGIN_ID, empty ? undefined : compact);
 }
 
@@ -48,16 +57,17 @@ export function sceneAtCursor(editor: Editor, scenes: ReportScene[]): ReportScen
 }
 
 /**
- * Where `needle` first appears in the scene's text, as document positions,
- * any case. Walks text nodes so hard breaks and marks do not throw the
- * offsets off. Searches every textblock, dual dialogue's columns included.
+ * Where `needle` appears in the scene's text — the `nth` whole-word match,
+ * any case — as document positions. Walks text nodes so hard breaks and
+ * marks do not throw the offsets off. Searches every textblock in document
+ * order, dual dialogue's columns included, counting as anchors.ts does.
  */
-export function findInScene(doc: PMNode, scene: ReportScene, next: ReportScene | undefined, needle: string): { from: number; to: number } | null {
+export function findInScene(doc: PMNode, scene: ReportScene, next: ReportScene | undefined, needle: string, nth = 0): { from: number; to: number } | null {
   const positions = childPositions(doc);
   const start = positions[scene.nodeIndex];
   const end = next ? positions[next.nodeIndex] : doc.content.size;
   if (start === undefined) return null;
-  const want = needle.toLowerCase();
+  let left = nth;
   let hit: { from: number; to: number } | null = null;
   doc.nodesBetween(start, end, (node, pos) => {
     if (hit) return false;
@@ -70,24 +80,15 @@ export function findInScene(doc: PMNode, scene: ReportScene, next: ReportScene |
         text += child.text;
       }
     });
-    const at = matchWord(text.toLowerCase(), want);
-    if (at >= 0) hit = { from: map[at], to: map[at + want.length - 1] + 1 };
+    // Whole words only, so "ship" never tags the middle of "relationship".
+    const matches = wordMatches(text, needle);
+    if (left < matches.length) {
+      const at = matches[left];
+      hit = { from: map[at], to: map[at + needle.length - 1] + 1 };
+    } else left -= matches.length;
     return false;
   });
   return hit;
-}
-
-/** First whole-word match, so "ship" does not tag the middle of "relationship". */
-function matchWord(text: string, word: string): number {
-  let from = 0;
-  for (;;) {
-    const at = text.indexOf(word, from);
-    if (at < 0) return -1;
-    const before = at === 0 ? '' : text[at - 1];
-    const after = text[at + word.length] ?? '';
-    if (!/[\p{L}\p{N}]/u.test(before) && !/[\p{L}\p{N}]/u.test(after)) return at;
-    from = at + 1;
-  }
 }
 
 /**
@@ -146,4 +147,45 @@ export function goToScene(editor: Editor, scene: ReportScene): void {
     const top = container.scrollTop + (view.coordsAtPos(at).top - box.top) - 60;
     container.scrollTo({ top: Math.max(0, top), behavior: 'auto' });
   });
+}
+
+/**
+ * Puts tag highlights back, in one step kept out of undo: the writer did not
+ * make it, and undoing it would only take the tags away again. Returns the
+ * targets whose words are no longer in their scene.
+ */
+export function restoreHighlights(editor: Editor, scenes: ReportScene[], targets: RestoreTarget[]): RestoreTarget[] {
+  const store = useEditorStore.getState();
+  const markType = editor.schema.marks.productionTag;
+  if (!markType || !targets.length) return markType ? [] : targets;
+  const { state } = editor;
+  const tr = state.tr;
+  const missed: RestoreTarget[] = [];
+  for (const t of targets) {
+    const tag = store.tags.find((x) => x.id === t.tagId);
+    const range = tag ? findInScene(state.doc, t.scene, scenes[t.scene.index + 1], t.text, t.n) ?? findInScene(state.doc, t.scene, scenes[t.scene.index + 1], t.text) : null;
+    if (!tag || !range) { missed.push(t); continue; }
+    const color = store.tagCategories.find((c) => c.id === tag.categoryId)?.color ?? '#9370DB';
+    tr.addMark(range.from, range.to, markType.create({ tagId: tag.id, categoryId: tag.categoryId, color }));
+  }
+  if (tr.docChanged || tr.steps.length) {
+    tr.setMeta('addToHistory', false);
+    editor.view.dispatch(tr);
+    editor.emit('update', { editor, transaction: tr });
+  }
+  return missed;
+}
+
+/** Highlights the selected words with an existing tag — re-tagging after the words changed. */
+export function tagSelectionWith(editor: Editor, tagId: string): boolean {
+  const { from, to, empty } = editor.state.selection;
+  const store = useEditorStore.getState();
+  const tag = store.tags.find((x) => x.id === tagId);
+  const markType = editor.schema.marks.productionTag;
+  if (empty || !tag || !markType) return false;
+  const color = store.tagCategories.find((c) => c.id === tag.categoryId)?.color ?? '#9370DB';
+  const tr = editor.state.tr.addMark(from, to, markType.create({ tagId, categoryId: tag.categoryId, color }));
+  editor.view.dispatch(tr);
+  editor.emit('update', { editor, transaction: tr });
+  return true;
 }

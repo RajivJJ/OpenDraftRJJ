@@ -32,6 +32,29 @@ The plugin's data is kept inside the script by core, so it survives save,
   (CRASH, SMASH). Character names are skipped. **Tag** makes a real
   Production Tag; nothing is kept unless you tag it.
 
+## Writing in another program (Hermes, a text editor)
+
+A `.fountain` file holds no tag highlights and no scene ids, so reading back
+a file another program rewrote would leave the tags unattached. The plugin
+keeps the breakdown attached anyway:
+
+- While highlights exist it records, in its own data, where each one is: the
+  scene by heading (and which of several same-named scenes), the words, and
+  which match of them.
+- When the script comes back with no highlights at all, it puts them back
+  where the words still are — in one step kept out of undo — and moves scene
+  decisions to their scenes by heading.
+- A renamed heading is matched by position when the number of scenes is
+  unchanged.
+- Whatever cannot be found again (reworded words, a deleted scene) goes on
+  **Needs review** in the panel: *Go to scene*, *Tag selection* to attach the
+  tag to new words, *Apply to this scene*, or *Dismiss*. Nothing is dropped
+  silently.
+
+The data lives in a hidden block at the end of the `.fountain` file
+(`/* OpenDraft plugin data … */`); a program rewriting the file should keep
+it. If it is lost, RJJ Draft falls back to the copy in its library.
+
 ## Reports
 
 Tools → Analytics → Reports, with CSV and PDF export:

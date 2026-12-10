@@ -82,6 +82,39 @@ export interface SceneEntry {
   methods: SceneMethod[];
   /** null: follow the suggestion; true/false: the writer's own call. */
   adr: boolean | null;
+  /** Where the scene was when last seen, to find it again after the file is rewritten outside. */
+  ref?: SceneRef;
+}
+
+/**
+ * A scene as a plain-text file can identify it: its heading, which of the
+ * scenes with that heading it is, and its position. Fountain keeps none of
+ * the heading ids the editor uses, so this is how a scene is found again.
+ */
+export interface SceneRef {
+  heading: string;
+  /** 0 for the first scene with this heading, 1 for the second … */
+  dup: number;
+  index: number;
+}
+
+/** Where one highlight of a tag sat: the scene, the words, and which match of them. */
+export interface Anchor {
+  scene: SceneRef;
+  text: string;
+  /** 0 for the first whole-word match of `text` in the scene, 1 for the next … */
+  n: number;
+}
+
+/** Something that could not be found again after the file changed outside. */
+export interface ReviewItem {
+  id: string;
+  kind: 'tag' | 'scene';
+  /** The tag, for `tag`; the stored scene key, for `scene`. */
+  ref: string;
+  heading: string;
+  /** The words, for a tag; the decisions, for a scene. */
+  detail: string;
 }
 
 export interface ElementEntry {
@@ -97,9 +130,14 @@ export interface BreakdownData {
   scenes: Record<string, SceneEntry>;
   /** Keyed by tag id — a tag is one entity, however many times it is marked. */
   elements: Record<string, ElementEntry>;
+  /** Keyed by tag id: every place the tag is highlighted, so the highlights can be put back. */
+  anchors: Record<string, Anchor[]>;
+  review: ReviewItem[];
+  /** How many scenes the script had when last seen; lets a renamed heading be matched by position. */
+  count?: number;
 }
 
-export const emptyData = (): BreakdownData => ({ v: 1, scenes: {}, elements: {} });
+export const emptyData = (): BreakdownData => ({ v: 1, scenes: {}, elements: {}, anchors: {}, review: [] });
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const sceneMethodIds: ReadonlySet<string> = new Set(SCENE_METHODS.map((m) => m.id));
@@ -117,7 +155,26 @@ export function readData(raw: unknown): BreakdownData {
         ? value.methods.filter((m): m is SceneMethod => typeof m === 'string' && sceneMethodIds.has(m))
         : [];
       const adr = value.adr === true || value.adr === false ? value.adr : null;
-      out.scenes[key] = { methods, adr };
+      const ref = readRef(value.ref);
+      out.scenes[key] = ref ? { methods, adr, ref } : { methods, adr };
+    }
+  }
+  if (isObject(raw.anchors)) {
+    for (const [tagId, list] of Object.entries(raw.anchors)) {
+      if (!Array.isArray(list)) continue;
+      const anchors = list.flatMap((a): Anchor[] => {
+        if (!isObject(a) || typeof a.text !== 'string' || !a.text.trim()) return [];
+        const scene = readRef(a.scene);
+        return scene ? [{ scene, text: a.text, n: typeof a.n === 'number' && a.n >= 0 ? Math.floor(a.n) : 0 }] : [];
+      });
+      if (anchors.length) out.anchors[tagId] = anchors;
+    }
+  }
+  if (typeof raw.count === 'number' && raw.count >= 0) out.count = Math.floor(raw.count);
+  if (Array.isArray(raw.review)) {
+    for (const r of raw.review) {
+      if (!isObject(r) || (r.kind !== 'tag' && r.kind !== 'scene') || typeof r.id !== 'string' || typeof r.ref !== 'string') continue;
+      out.review.push({ id: r.id, kind: r.kind, ref: r.ref, heading: String(r.heading ?? ''), detail: String(r.detail ?? '') });
     }
   }
   if (isObject(raw.elements)) {
@@ -133,6 +190,12 @@ export function readData(raw: unknown): BreakdownData {
   return out;
 }
 
+function readRef(raw: unknown): SceneRef | null {
+  if (!isObject(raw) || typeof raw.heading !== 'string') return null;
+  const num = (v: unknown) => (typeof v === 'number' && v >= 0 ? Math.floor(v) : 0);
+  return { heading: raw.heading, dup: num(raw.dup), index: num(raw.index) };
+}
+
 /** Drops entries that say nothing, so the script carries only real decisions. */
 export function compactData(data: BreakdownData): BreakdownData {
   const out = emptyData();
@@ -142,6 +205,9 @@ export function compactData(data: BreakdownData): BreakdownData {
   for (const [k, e] of Object.entries(data.elements)) {
     if (e.method || e.file.trim() || e.status !== 'not-started') out.elements[k] = e;
   }
+  for (const [k, a] of Object.entries(data.anchors)) if (a.length) out.anchors[k] = a;
+  out.review = data.review;
+  if (data.count !== undefined) out.count = data.count;
   return out;
 }
 

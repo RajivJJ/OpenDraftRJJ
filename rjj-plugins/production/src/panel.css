@@ -27,3 +27,5 @@
 .rjjp-btn:hover { border-color: var(--fd-accent); }
 .rjjp-note { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fd-text-muted); background: var(--fd-overlay-subtle); border-radius: 6px; padding: 8px; }
 .rjjp-suggestion { padding: 2px 0; }
+.rjjp-review { border: 1px solid var(--fd-accent); border-radius: 6px; padding: 8px; }
+.rjjp-review .rjjp-row { flex-wrap: wrap; }
