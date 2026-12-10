@@ -1,0 +1,406 @@
+/**
+ * RJJ Production — the VFX layer of a script breakdown.
+ *
+ * Elements (props, vehicles, creatures, effects, sounds) are OpenDraft's own
+ * Production Tags, so they print in its breakdown sheets and travel in FDX.
+ * This plugin keeps only the decisions a script never states, in its
+ * document data:
+ *
+ *   - how each scene is shot (location, stage, green screen, LED volume …)
+ *   - whether its dialogue will need ADR
+ *   - how each tagged element is achieved (practical, CG, simulation …)
+ *   - for anything built in 3D, the asset's status and file
+ *
+ * Everything here is plain data and pure functions, so it is tested without
+ * an editor. The panel and reports call into it.
+ */
+import type { ReportScene } from '@core/utils/scriptReports';
+import type { TagCategory, TagItem } from '@core/stores/editorStore';
+import type { ReportTable } from '@core/plugins/registry';
+
+export const PLUGIN_ID = 'rjj-production';
+
+// ── Vocabulary ──────────────────────────────────────────────────────────────
+
+export const SCENE_METHODS = [
+  { id: 'location', label: 'Location' },
+  { id: 'stage', label: 'Stage / set' },
+  { id: 'green-screen', label: 'Green screen' },
+  { id: 'blue-screen', label: 'Blue screen' },
+  { id: 'led-volume', label: 'LED volume' },
+  { id: 'set-extension', label: 'Set extension' },
+  { id: 'full-cg', label: 'Full CG' },
+] as const;
+export type SceneMethod = (typeof SCENE_METHODS)[number]['id'];
+
+/** Methods that put a scene in front of a screen or replace its background. */
+const SCREEN_METHODS: ReadonlySet<string> = new Set(['green-screen', 'blue-screen', 'led-volume']);
+const VFX_SCENE_METHODS: ReadonlySet<string> = new Set(['green-screen', 'blue-screen', 'led-volume', 'set-extension', 'full-cg']);
+
+export const ELEMENT_METHODS = [
+  { id: 'practical', label: 'Practical' },
+  { id: 'cg', label: 'CG model' },
+  { id: 'sim', label: 'FX simulation' },
+  { id: 'digital-double', label: 'Digital double' },
+  { id: 'matte', label: 'Matte painting' },
+  { id: 'comp', label: 'Comp only' },
+  { id: 'ai-gen', label: 'AI generated' },
+] as const;
+export type ElementMethod = (typeof ELEMENT_METHODS)[number]['id'];
+
+/** Methods that need something built in 3D. */
+export const ASSET_METHODS: ReadonlySet<string> = new Set(['cg', 'sim', 'digital-double']);
+
+export const ASSET_STATUSES = [
+  { id: 'not-started', label: 'Not started' },
+  { id: 'modelling', label: 'Modelling' },
+  { id: 'texturing', label: 'Texturing' },
+  { id: 'rigging', label: 'Rigging' },
+  { id: 'look-dev', label: 'Look-dev' },
+  { id: 'approved', label: 'Approved' },
+] as const;
+export type AssetStatus = (typeof ASSET_STATUSES)[number]['id'];
+
+/**
+ * Categories this plugin adds beside OpenDraft's built-in twenty, which
+ * already include Visual Effects, Special Effects, Sound and Music.
+ */
+export const EXTRA_CATEGORIES = [
+  { name: '3D Asset', color: '#00b4d8' },
+  { name: 'Foley', color: '#c9a227' },
+  { name: 'Ambience', color: '#a68a3d' },
+] as const;
+
+/** Categories whose elements are sound, for the spotting list. */
+export const SOUND_CATEGORY_NAMES: ReadonlySet<string> = new Set(['sound', 'music', 'foley', 'ambience']);
+/** Categories that suggest ADR when a scene has them (loud, or off-mic). */
+const ADR_CATEGORY_IDS: ReadonlySet<string> = new Set(['stunts', 'special-effects', 'mechanical-fx', 'vehicles']);
+
+// ── Stored data ─────────────────────────────────────────────────────────────
+
+export interface SceneEntry {
+  methods: SceneMethod[];
+  /** null: follow the suggestion; true/false: the writer's own call. */
+  adr: boolean | null;
+}
+
+export interface ElementEntry {
+  method: ElementMethod | '';
+  status: AssetStatus;
+  /** Path or name of the asset's file (.usd, .abc, .blend, .hip …). */
+  file: string;
+}
+
+export interface BreakdownData {
+  v: 1;
+  /** Keyed by {@link sceneKey}. */
+  scenes: Record<string, SceneEntry>;
+  /** Keyed by tag id — a tag is one entity, however many times it is marked. */
+  elements: Record<string, ElementEntry>;
+}
+
+export const emptyData = (): BreakdownData => ({ v: 1, scenes: {}, elements: {} });
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const sceneMethodIds: ReadonlySet<string> = new Set(SCENE_METHODS.map((m) => m.id));
+const elementMethodIds: ReadonlySet<string> = new Set(ELEMENT_METHODS.map((m) => m.id));
+const statusIds: ReadonlySet<string> = new Set(ASSET_STATUSES.map((s) => s.id));
+
+/** Whatever the script holds under this plugin, made safe to use. Unknown values are dropped. */
+export function readData(raw: unknown): BreakdownData {
+  const out = emptyData();
+  if (!isObject(raw)) return out;
+  if (isObject(raw.scenes)) {
+    for (const [key, value] of Object.entries(raw.scenes)) {
+      if (!isObject(value)) continue;
+      const methods = Array.isArray(value.methods)
+        ? value.methods.filter((m): m is SceneMethod => typeof m === 'string' && sceneMethodIds.has(m))
+        : [];
+      const adr = value.adr === true || value.adr === false ? value.adr : null;
+      out.scenes[key] = { methods, adr };
+    }
+  }
+  if (isObject(raw.elements)) {
+    for (const [key, value] of Object.entries(raw.elements)) {
+      if (!isObject(value)) continue;
+      out.elements[key] = {
+        method: typeof value.method === 'string' && elementMethodIds.has(value.method) ? (value.method as ElementMethod) : '',
+        status: typeof value.status === 'string' && statusIds.has(value.status) ? (value.status as AssetStatus) : 'not-started',
+        file: typeof value.file === 'string' ? value.file : '',
+      };
+    }
+  }
+  return out;
+}
+
+/** Drops entries that say nothing, so the script carries only real decisions. */
+export function compactData(data: BreakdownData): BreakdownData {
+  const out = emptyData();
+  for (const [k, s] of Object.entries(data.scenes)) {
+    if (s.methods.length || s.adr !== null) out.scenes[k] = s;
+  }
+  for (const [k, e] of Object.entries(data.elements)) {
+    if (e.method || e.file.trim() || e.status !== 'not-started') out.elements[k] = e;
+  }
+  return out;
+}
+
+/**
+ * A scene's key: its heading's stable id when it has one, which survives
+ * edits and reordering; otherwise its number.
+ */
+export const sceneKey = (scene: Pick<ReportScene, 'uid' | 'number'>): string => scene.uid ?? `n:${scene.number}`;
+
+export const sceneEntry = (data: BreakdownData, scene: Pick<ReportScene, 'uid' | 'number'>): SceneEntry =>
+  data.scenes[sceneKey(scene)] ?? { methods: [], adr: null };
+
+export const elementEntry = (data: BreakdownData, tagId: string): ElementEntry =>
+  data.elements[tagId] ?? { method: '', status: 'not-started', file: '' };
+
+// ── What a scene holds ──────────────────────────────────────────────────────
+
+export interface Script {
+  scenes: ReportScene[];
+  tags: TagItem[];
+  categories: TagCategory[];
+  data: BreakdownData;
+}
+
+const categoryKey = (c: TagCategory) => c.name.trim().toLowerCase();
+
+/** The script's category with this name (any case), if it has one. */
+export const categoryNamed = (categories: TagCategory[], name: string): TagCategory | undefined =>
+  categories.find((c) => categoryKey(c) === name.trim().toLowerCase());
+
+/** The extra categories the script does not have yet. */
+export const missingExtraCategories = (categories: TagCategory[]) =>
+  EXTRA_CATEGORIES.filter((c) => !categoryNamed(categories, c.name));
+
+/** Tags marked in the scene, Cast left out — the cast is listed separately. */
+export function sceneTags(script: Pick<Script, 'tags'>, scene: Pick<ReportScene, 'tagIds'>): TagItem[] {
+  return script.tags.filter((t) => scene.tagIds.has(t.id) && t.categoryId !== 'cast');
+}
+
+const isSoundCategory = (categories: TagCategory[], categoryId: string) => {
+  if (categoryId === 'sound' || categoryId === 'music') return true;
+  const cat = categories.find((c) => c.id === categoryId);
+  return !!cat && SOUND_CATEGORY_NAMES.has(categoryKey(cat));
+};
+
+const is3dCategory = (categories: TagCategory[], categoryId: string) => {
+  const cat = categories.find((c) => c.id === categoryId);
+  return !!cat && categoryKey(cat) === '3d asset';
+};
+
+/** Whether this element has to be built in 3D: its method says so, or it is tagged 3D Asset. */
+export function needsAsset(script: Pick<Script, 'categories' | 'data'>, tag: TagItem): boolean {
+  return ASSET_METHODS.has(elementEntry(script.data, tag.id).method) || is3dCategory(script.categories, tag.categoryId);
+}
+
+/** A VFX scene: shot against a screen or extended, or holding any element done in post. */
+export function isVfxScene(script: Script, scene: ReportScene): boolean {
+  if (sceneEntry(script.data, scene).methods.some((m) => VFX_SCENE_METHODS.has(m))) return true;
+  return sceneTags(script, scene).some((t) => {
+    const m = elementEntry(script.data, t.id).method;
+    return (m !== '' && m !== 'practical') || t.categoryId === 'vfx' || is3dCategory(script.categories, t.categoryId);
+  });
+}
+
+export const isScreenScene = (script: Script, scene: ReportScene) =>
+  sceneEntry(script.data, scene).methods.some((m) => SCREEN_METHODS.has(m));
+
+/**
+ * Whether the scene's dialogue will likely need ADR: a stage with screens
+ * (fans, rigging, no real sound to the space), or stunts, effects and
+ * vehicles drowning the lines. The writer's own call wins.
+ */
+export function adrSuggested(script: Script, scene: ReportScene): boolean {
+  if (scene.speakers.length === 0) return false;
+  if (isScreenScene(script, scene)) return true;
+  return sceneTags(script, scene).some((t) => ADR_CATEGORY_IDS.has(t.categoryId));
+}
+
+export function needsAdr(script: Script, scene: ReportScene): boolean {
+  const own = sceneEntry(script.data, scene).adr;
+  return own ?? adrSuggested(script, scene);
+}
+
+// ── Suggestions ─────────────────────────────────────────────────────────────
+
+export interface Suggestion {
+  /** The words in the script, as written. */
+  text: string;
+  /** Category to tag them under: a built-in id, or an extra category's name. */
+  category: string;
+  method: ElementMethod | '';
+  why: string;
+}
+
+/** Words in action that usually mean work in post. Matched as whole words, any case. */
+const VFX_WORDS: ReadonlyArray<[RegExp, ElementMethod, string]> = [
+  [/\b(explo(?:des?|sion|sions|ding)|blasts?|detonat\w*|fireballs?)\b/i, 'sim', 'explosions are usually a pyro simulation'],
+  [/\b(fire|flames?|burning|smoke|sparks|embers|debris|shatter\w*|collaps\w*|crumbl\w*)\b/i, 'sim', 'fire, smoke and destruction are usually simulated'],
+  [/\b(rain|downpour|snow\w*|storm|lightning|tornado|tidal wave|flood\w*)\b/i, 'sim', 'weather is often added or extended in post'],
+  [/\b(mechs?|robots?|androids?|drones?|cyborgs?|droids?)\b/i, 'cg', 'robots and mechs are usually CG'],
+  [/\b(spaceships?|starships?|ships?|shuttles?|spacecraft|asteroids?|planets?|nebulas?|nebulae)\b/i, 'cg', 'space and ships are usually CG'],
+  [/\b(creatures?|monsters?|aliens?|dragons?|beasts?)\b/i, 'cg', 'creatures are usually CG'],
+  [/\b(holo\w*|portals?|lasers?|force ?fields?|energy (?:beam|blast|shield)s?|teleport\w*)\b/i, 'comp', 'energy and screen effects are usually added in comp'],
+  [/\b(crowds?|army|armies|hordes?|swarms?)\b/i, 'cg', 'large crowds are often CG'],
+  [/\b(skyline|megacity|futuristic city|cityscape)\b/i, 'matte', 'skylines are often a matte painting or set extension'],
+];
+
+/** Sounds written the screenwriter's way: a word in capitals inside action. */
+const CAPS_WORD = /\b[A-Z][A-Z'-]{2,}\b/g;
+const CAPS_IGNORE: ReadonlySet<string> = new Set([
+  'INT', 'EXT', 'DAY', 'NIGHT', 'CONT', 'CONTINUOUS', 'LATER', 'MOMENTS', 'MORNING', 'EVENING', 'DAWN', 'DUSK',
+  'POV', 'V.O', 'O.S', 'O.C', 'CUT', 'FADE', 'SFX', 'VFX', 'THE', 'AND', 'BUT', 'FOR', 'NOT', 'ALL',
+  'SUPER', 'TITLE', 'INSERT', 'BACK', 'FLASHBACK', 'END', 'BEAT', 'SLOW', 'MOTION', 'CLOSE', 'ANGLE', 'WIDE',
+]);
+
+/**
+ * Elements the scene's action suggests and the script has not tagged yet.
+ * Only a starting point: every one is the writer's to accept.
+ */
+export function suggestionsFor(script: Pick<Script, 'tags'>, scene: ReportScene, castNames: Iterable<string>): Suggestion[] {
+  const tagged = new Set(script.tags.filter((t) => scene.tagIds.has(t.id)).map((t) => (t.name || t.text).trim().toUpperCase()));
+  // Every word of every name: characters are introduced in capitals too
+  // ("A HOODED FIGURE enters"), and neither word is a sound.
+  const cast = new Set<string>();
+  for (const name of [...castNames, ...scene.speakers, ...scene.present]) {
+    for (const word of name.toUpperCase().replace(/\(.*?\)/g, ' ').split(/[^\p{L}\p{N}'-]+/u)) if (word) cast.add(word);
+  }
+  const seen = new Set<string>();
+  const out: Suggestion[] = [];
+  const add = (s: Suggestion) => {
+    const key = s.text.toUpperCase();
+    if (seen.has(key) || tagged.has(key)) return;
+    seen.add(key);
+    out.push(s);
+  };
+
+  for (const [pattern, method, why] of VFX_WORDS) {
+    const global = new RegExp(pattern.source, 'gi');
+    for (const m of scene.action.matchAll(global)) add({ text: m[0], category: 'vfx', method, why });
+  }
+  for (const m of scene.action.matchAll(CAPS_WORD)) {
+    const word = m[0].replace(/[-']+$/, '');
+    if (word.length < 3 || CAPS_IGNORE.has(word) || cast.has(word)) continue;
+    add({ text: word, category: 'sound', method: '', why: 'a word in capitals in action is usually a sound cue' });
+  }
+  return out;
+}
+
+// ── Summary and reports ─────────────────────────────────────────────────────
+
+export interface Summary {
+  scenes: number;
+  /** Page count in eighths, the industry measure. */
+  eighths: number;
+  vfxScenes: number;
+  screenScenes: number;
+  adrScenes: number;
+  assets: number;
+  assetsApproved: number;
+  byStatus: Record<AssetStatus, number>;
+}
+
+/** Each element that needs a 3D asset, once, with the scenes it appears in. */
+export function assetList(script: Script): Array<{ tag: TagItem; entry: ElementEntry; scenes: ReportScene[] }> {
+  const out: Array<{ tag: TagItem; entry: ElementEntry; scenes: ReportScene[] }> = [];
+  for (const tag of script.tags) {
+    if (tag.categoryId === 'cast' || !needsAsset(script, tag)) continue;
+    out.push({ tag, entry: elementEntry(script.data, tag.id), scenes: script.scenes.filter((s) => s.tagIds.has(tag.id)) });
+  }
+  return out.sort((a, b) => nameOf(a.tag).localeCompare(nameOf(b.tag)));
+}
+
+export function summarize(script: Script): Summary {
+  const byStatus = Object.fromEntries(ASSET_STATUSES.map((s) => [s.id, 0])) as Record<AssetStatus, number>;
+  const assets = assetList(script);
+  for (const a of assets) byStatus[a.entry.status]++;
+  return {
+    scenes: script.scenes.length,
+    eighths: script.scenes.reduce((n, s) => n + s.eighths, 0),
+    vfxScenes: script.scenes.filter((s) => isVfxScene(script, s)).length,
+    screenScenes: script.scenes.filter((s) => isScreenScene(script, s)).length,
+    adrScenes: script.scenes.filter((s) => needsAdr(script, s)).length,
+    assets: assets.length,
+    assetsApproved: byStatus.approved,
+    byStatus,
+  };
+}
+
+/** "3 4/8" — pages and eighths, as breakdown sheets write them. */
+export function formatPages(eighths: number): string {
+  const whole = Math.floor(eighths / 8);
+  const rest = eighths % 8;
+  if (!rest) return String(whole);
+  return whole ? `${whole} ${rest}/8` : `${rest}/8`;
+}
+
+const nameOf = (t: TagItem) => (t.name || t.text).trim();
+const label = <T extends { id: string; label: string }>(list: readonly T[], id: string) => list.find((x) => x.id === id)?.label ?? '';
+const categoryName = (categories: TagCategory[], id: string) => categories.find((c) => c.id === id)?.name ?? id;
+
+export function vfxBreakdownReport(script: Script): ReportTable {
+  const rows = script.scenes.filter((s) => isVfxScene(script, s)).map((scene) => {
+    const entry = sceneEntry(script.data, scene);
+    const elements = sceneTags(script, scene)
+      .filter((t) => !isSoundCategory(script.categories, t.categoryId))
+      .map((t) => {
+        const m = elementEntry(script.data, t.id).method;
+        return m ? `${nameOf(t)} (${label(ELEMENT_METHODS, m)})` : nameOf(t);
+      });
+    return [
+      scene.number,
+      scene.heading,
+      formatPages(scene.eighths),
+      entry.methods.map((m) => label(SCENE_METHODS, m)).join(', '),
+      elements.join('; '),
+      needsAdr(script, scene) ? 'Yes' : '',
+    ];
+  });
+  const sum = summarize(script);
+  return {
+    title: 'VFX Breakdown',
+    columns: ['Scene', 'Heading', 'Pages', 'Shooting method', 'Elements', 'ADR'],
+    rows,
+    summary: `${sum.vfxScenes} of ${sum.scenes} scenes involve VFX · ${sum.screenScenes} on a screen stage`,
+    repeatColumns: 2,
+  };
+}
+
+export function assetListReport(script: Script): ReportTable {
+  const assets = assetList(script);
+  const sum = summarize(script);
+  return {
+    title: 'Asset List',
+    columns: ['Asset', 'Category', 'Method', 'Status', 'File', 'Scenes'],
+    rows: assets.map(({ tag, entry, scenes }) => [
+      nameOf(tag),
+      categoryName(script.categories, tag.categoryId),
+      label(ELEMENT_METHODS, entry.method),
+      label(ASSET_STATUSES, entry.status),
+      entry.file,
+      scenes.map((s) => s.number).join(', '),
+    ]),
+    summary: `${sum.assets} assets · ${sum.assetsApproved} approved`,
+    repeatColumns: 1,
+  };
+}
+
+export function soundSpottingReport(script: Script): ReportTable {
+  const rows: Array<Array<string | number>> = [];
+  for (const scene of script.scenes) {
+    const sounds = sceneTags(script, scene).filter((t) => isSoundCategory(script.categories, t.categoryId));
+    for (const t of sounds) rows.push([scene.number, scene.heading, categoryName(script.categories, t.categoryId), nameOf(t), t.notes ?? '']);
+    if (needsAdr(script, scene)) rows.push([scene.number, scene.heading, 'ADR', scene.speakers.join(', '), 'Dialogue likely needs replacing']);
+  }
+  return {
+    title: 'Sound Spotting List',
+    columns: ['Scene', 'Heading', 'Type', 'Cue', 'Notes'],
+    rows,
+    summary: `${rows.length} cues across ${script.scenes.length} scenes`,
+    repeatColumns: 2,
+  };
+}
