@@ -938,3 +938,33 @@ describe('a speech turns the page at a sentence, as Final Draft does', () => {
     expect(draws.some((d) => d.page === 1 && d.text.includes(lastOnOne))).toBe(true);
   });
 });
+
+describe('a parenthetical never ends a page above (MORE)', () => {
+  // JIMMY's speech from a real script: a line, a (beat), then the rest. Slide
+  // it down the page so every possible turn is tried.
+  const speech = [
+    block('character', 'JIMMY'),
+    block('dialogue', 'Yep. Probably. Maybe not. Either way I get to watch you suffer for ages and ages until then.'),
+    block('parenthetical', '(beat)'),
+    block('dialogue', 'Although I have to warn you. If you break her heart I will find you.'),
+  ];
+
+  for (let fill = 8; fill <= 22; fill++) {
+    it(`holds with ${fill} paragraphs above the speech`, async () => {
+      const filler = Array.from({ length: fill }, (_, i) => tagged('action', i, 'She moves through the crowd without looking back at the signs above.'));
+      const json = doc(...filler, ...speech);
+
+      const { breaks } = computeBreaks(pmDoc(json), DEFAULT_PAGE_LAYOUT, activeTemplateHints());
+      for (const b of breaks.filter((x) => x.isDialogueSplit && x.contentOffset === undefined)) {
+        expect(json.content[b.nodeIndex - 1].type).not.toBe('parenthetical');
+      }
+
+      await exportPDF(json, 'Beat', DEFAULT_PAGE_LAYOUT);
+      const more = draws.findIndex((d) => d.text === '(MORE)');
+      if (more > 0) {
+        const lastAbove = draws.slice(0, more).filter((d) => d.page === draws[more].page).at(-1);
+        expect(lastAbove?.text).not.toBe('(beat)');
+      }
+    });
+  }
+});
