@@ -1032,6 +1032,9 @@ function computeBreaksUnlabelled(
           let chosen: typeof candidates[number] | null = null;
           for (let c = candidates.length - 1; c >= 0; c--) {
             const cand = candidates[c];
+            // A parenthetical directs the line after it, so it never ends a
+            // page above (MORE): the turn moves before it instead.
+            if (nodes[cand.lastNode].typeName === 'parenthetical') continue;
             if (cand.dl >= MIN_DL && linesAfter(cand.lastNode) >= MIN_DL) { chosen = cand; break; }
           }
 

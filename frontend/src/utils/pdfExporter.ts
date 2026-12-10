@@ -1893,7 +1893,10 @@ async function renderPDFAtScale(doc: JSONContent, title: string, layout: PageLay
         fittedLines += parts[p].lines;
         // The fullest boundary that satisfies both sides wins; a fuller one
         // that would leave a single line behind is passed over for it.
-        if (fittedLines >= MIN_DIALOGUE_LINES && linesAfter(p) >= MIN_DIALOGUE_LINES) chosen = p;
+        // A parenthetical directs the line after it, so it never ends a page
+        // above (MORE) — the same rule as computeBreaks.
+        if (fittedLines >= MIN_DIALOGUE_LINES && linesAfter(p) >= MIN_DIALOGUE_LINES
+            && nodes[parts[p].nodeIndex].typeName !== 'parenthetical') chosen = p;
       }
 
       // Final Draft breaks dialogue at sentences: turn the page inside the
