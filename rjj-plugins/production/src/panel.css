@@ -1,0 +1,31 @@
+/* RJJ Production panel. Scoped to .rjjp; colours from core's --fd-* theme. */
+.rjjp { height: 100%; display: flex; flex-direction: column; color: var(--fd-text); font-size: 13px; }
+.rjjp-header { flex: none; padding: 12px 64px 10px 14px; font-weight: 600; border-bottom: 1px solid var(--fd-border); }
+.rjjp-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 14px 24px; display: flex; flex-direction: column; gap: 14px; }
+.rjjp-empty { padding: 24px 14px; color: var(--fd-text-muted); font-style: italic; }
+.rjjp-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.rjjp-tile { background: var(--fd-overlay-subtle); border: 1px solid var(--fd-border); border-radius: 6px; padding: 6px 8px; }
+.rjjp-tile-value { font-size: 16px; font-weight: 600; }
+.rjjp-tile-label { font-size: 11px; color: var(--fd-text-muted); }
+.rjjp-section { display: flex; flex-direction: column; gap: 6px; }
+.rjjp-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--fd-text-muted); }
+.rjjp-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rjjp-grow { flex: 1; min-width: 0; }
+.rjjp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rjjp-meta, .rjjp-hint { font-size: 12px; color: var(--fd-text-muted); }
+.rjjp-check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fd-text-muted); }
+.rjjp-select, .rjjp-input { background: var(--fd-input-bg); color: var(--fd-text); border: 1px solid var(--fd-border); border-radius: 4px; padding: 4px 6px; font: inherit; font-size: 12px; max-width: 100%; }
+.rjjp-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.rjjp-chip { background: transparent; color: var(--fd-text); border: 1px solid var(--fd-border); border-radius: 12px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.rjjp-chip:hover { background: var(--fd-overlay-subtle); }
+.rjjp-chip.on { background: var(--fd-accent); border-color: var(--fd-accent); color: #fff; }
+.rjjp-adr span { flex: 1; font-size: 12px; color: var(--fd-text-muted); }
+.rjjp-element { display: flex; flex-direction: column; gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--fd-border); }
+.rjjp-asset { padding-left: 14px; }
+.rjjp-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.rjjp-btn { flex: none; background: var(--fd-overlay-subtle); color: var(--fd-text); border: 1px solid var(--fd-border); border-radius: 4px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.rjjp-btn:hover { border-color: var(--fd-accent); }
+.rjjp-note { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fd-text-muted); background: var(--fd-overlay-subtle); border-radius: 6px; padding: 8px; }
+.rjjp-suggestion { padding: 2px 0; }
+.rjjp-review { border: 1px solid var(--fd-accent); border-radius: 6px; padding: 8px; }
+.rjjp-review .rjjp-row { flex-wrap: wrap; }

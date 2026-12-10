@@ -1,0 +1,11 @@
+{
+  "name": "rjj-production",
+  "version": "0.1.0",
+  "private": true,
+  "description": "RJJ Draft's production plugin: VFX breakdown, asset list, sound spotting.",
+  "type": "module",
+  "scripts": {
+    "test": "../../frontend/node_modules/.bin/vitest run --config vitest.config.ts",
+    "typecheck": "../../frontend/node_modules/.bin/tsc -p tsconfig.json"
+  }
+}
