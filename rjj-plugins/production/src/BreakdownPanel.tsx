@@ -3,6 +3,9 @@ import type { Editor } from '@tiptap/core';
 import { useEditorStore } from '@core/stores/editorStore';
 import { pluginRegistry } from '@core/plugins/registry';
 import { showToast } from '@core/components/Toast';
+// Core's own dropdown: a native <select> list is drawn by Windows in the
+// system's colours and comes out blank in the dark theme (core issue #138).
+import Select from '@core/components/Select';
 import {
   ASSET_STATUSES, ELEMENT_METHODS, PLUGIN_ID, SCENE_METHODS,
   adrSuggested, elementEntry, formatPages, missingExtraCategories, needsAsset, sceneEntry, sceneKey, sceneTags,
@@ -191,9 +194,9 @@ export default function BreakdownPanel({ editor }: { editor: Editor | null }) {
           <>
             <div className="rjjp-section">
               <div className="rjjp-row">
-                <select className="rjjp-select rjjp-grow" value={scene.index} onChange={(e) => choose(Number(e.target.value))} aria-label="Scene">
+                <Select className="rjjp-select rjjp-grow" value={scene.index} onChange={(e) => choose(Number(e.target.value))} aria-label="Scene">
                   {script.scenes.map((s) => <option key={s.index} value={s.index}>{s.number} · {s.heading}</option>)}
-                </select>
+                </Select>
               </div>
               <label className="rjjp-check">
                 <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> Follow the cursor
@@ -213,11 +216,11 @@ export default function BreakdownPanel({ editor }: { editor: Editor | null }) {
               </div>
               <label className="rjjp-row rjjp-adr">
                 <span>ADR</span>
-                <select className="rjjp-select" value={entry.adr === null ? 'auto' : entry.adr ? 'yes' : 'no'} onChange={(e) => setAdr(e.target.value)}>
+                <Select className="rjjp-select" value={entry.adr === null ? 'auto' : entry.adr ? 'yes' : 'no'} onChange={(e) => setAdr(e.target.value)}>
                   <option value="auto">Auto ({adrAuto ? 'likely' : 'not needed'})</option>
                   <option value="yes">Needed</option>
                   <option value="no">Not needed</option>
-                </select>
+                </Select>
               </label>
             </div>
 
@@ -233,18 +236,18 @@ export default function BreakdownPanel({ editor }: { editor: Editor | null }) {
                     <div className="rjjp-row">
                       <span className="rjjp-dot" style={{ background: cat?.color ?? 'var(--fd-text-muted)' }} />
                       <span className="rjjp-grow rjjp-name" title={cat?.name}>{tag.name || tag.text}</span>
-                      <select className="rjjp-select" value={el.method} aria-label="Method"
+                      <Select className="rjjp-select" value={el.method} aria-label="Method"
                         onChange={(e) => setElement(tag.id, { method: e.target.value as ElementMethod | '' })}>
                         <option value="">Method…</option>
                         {ELEMENT_METHODS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-                      </select>
+                      </Select>
                     </div>
                     {asset && (
                       <div className="rjjp-row rjjp-asset">
-                        <select className="rjjp-select" value={el.status} aria-label="Asset status"
+                        <Select className="rjjp-select" value={el.status} aria-label="Asset status"
                           onChange={(e) => setElement(tag.id, { status: e.target.value as AssetStatus })}>
                           {ASSET_STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                        </select>
+                        </Select>
                         <input className="rjjp-input rjjp-grow" placeholder="Asset file (.usd, .hip, .blend)" defaultValue={el.file}
                           key={`${tag.id}:${el.file}`}
                           onBlur={(e) => { if (e.target.value !== el.file) setElement(tag.id, { file: e.target.value.trim() }); }} />
