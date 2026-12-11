@@ -5,8 +5,9 @@ import { activeTimingOptions } from '@core/utils/scriptTiming';
 import { DEFAULT_PAGE_LAYOUT, DEFAULT_TAG_CATEGORIES, type TagItem } from '@core/stores/editorStore';
 import { pmDoc } from '@core/test/screenplaySchema';
 import {
-  adrSuggested, assetList, assetListReport, compactData, emptyData, formatPages, isVfxScene, missingExtraCategories,
-  needsAdr, readData, sceneKey, soundSpottingReport, suggestionsFor, summarize, vfxBreakdownReport, type Script,
+  adrSuggested, animatable, assetList, assetListReport, captureList, captureReport, compactData, elementMethod, emptyData,
+  formatPages, isVfxScene, missingExtraCategories, needsAdr, readData, sceneKey, sceneMethods, soundSpottingReport,
+  suggestionsFor, summarize, vfxBreakdownReport, type Script,
 } from './model';
 import { findInScene } from './script';
 
@@ -43,7 +44,7 @@ describe('stored data', () => {
   it('keeps only known values and drops junk', () => {
     const d = readData({ scenes: { a: { methods: ['green-screen', 'nonsense'], adr: 'maybe' } }, elements: { t: { method: 'cg', status: 'bogus', file: 7 } }, extra: 1 });
     expect(d.scenes.a).toEqual({ methods: ['green-screen'], adr: null });
-    expect(d.elements.t).toEqual({ method: 'cg', status: 'not-started', file: '' });
+    expect(d.elements.t).toEqual({ method: 'cg', anim: '', status: 'not-started', file: '' });
     expect(readData(null)).toEqual(emptyData());
   });
 
@@ -51,8 +52,8 @@ describe('stored data', () => {
     const d = emptyData();
     d.scenes.a = { methods: [], adr: null };
     d.scenes.b = { methods: ['stage'], adr: null };
-    d.elements.x = { method: '', status: 'not-started', file: '' };
-    d.elements.y = { method: '', status: 'not-started', file: 'mech.usd' };
+    d.elements.x = { method: '', anim: '', status: 'not-started', file: '' };
+    d.elements.y = { method: '', anim: '', status: 'not-started', file: 'mech.usd' };
     expect(Object.keys(compactData(d).scenes)).toEqual(['b']);
     expect(Object.keys(compactData(d).elements)).toEqual(['y']);
   });
@@ -118,7 +119,7 @@ describe('VFX and ADR', () => {
 
 describe('summary and reports', () => {
   const d = emptyData();
-  d.elements.mech = { method: 'cg', status: 'rigging', file: 'D:/assets/mech.usd' };
+  d.elements.mech = { method: 'cg', anim: '', status: 'rigging', file: 'D:/assets/mech.usd' };
   d.scenes.roof = { methods: ['green-screen', 'set-extension'], adr: null };
   const tags = [tag('mech', 'vfx', 'MECH'), tag('crash', 'sound', 'CRASH')];
 
@@ -131,7 +132,7 @@ describe('summary and reports', () => {
   it('lists each asset once with its scenes', () => {
     const list = assetList(script(d, tags));
     expect(list.map((a) => [a.tag.name, a.scenes.map((s) => s.number)])).toEqual([['MECH', ['1']]]);
-    expect(assetListReport(script(d, tags)).rows[0]).toEqual(['MECH', 'Visual Effects', 'CG model', 'Rigging', 'D:/assets/mech.usd', '1']);
+    expect(assetListReport(script(d, tags)).rows[0]).toEqual(['MECH', 'Visual Effects', 'CG model', '', 'Rigging', 'D:/assets/mech.usd', '1']);
   });
 
   it('VFX breakdown names the method of each element', () => {
@@ -173,5 +174,63 @@ describe('finding words in a scene', () => {
   it('stays inside its scene and matches whole words only', () => {
     expect(findInScene(doc, scenes[1], undefined, 'fireball')).toBeNull();
     expect(findInScene(doc, scenes[1], undefined, 'ship')).toBeNull();
+  });
+});
+
+describe('a full-CG film', () => {
+  const full = () => { const d = emptyData(); d.production = 'full-cg'; return d; };
+  const assetCats = [...DEFAULT_TAG_CATEGORIES, { id: 'a3d', name: '3D Asset', color: '', isBuiltIn: false }];
+  const s3 = (d = full(), tags: TagItem[] = [tag('anil', 'a3d', 'ANIL')]): Script =>
+    ({ scenes: collectReportScenes(DOC, TIMING), tags, categories: assetCats, data: d });
+
+  it('reads every scene as Full CG until the writer sets one', () => {
+    const d = full();
+    expect(sceneMethods(d, { uid: 'roof', number: '1' })).toEqual(['full-cg']);
+    d.scenes.roof = { methods: ['led-volume'], adr: null, set: true };
+    expect(sceneMethods(d, { uid: 'roof', number: '1' })).toEqual(['led-volume']);
+    d.scenes.roof = { methods: [], adr: null, set: true };
+    expect(sceneMethods(d, { uid: 'roof', number: '1' })).toEqual([]);
+    expect(Object.keys(compactData(d).scenes)).toEqual(['roof']);
+  });
+
+  it('makes a 3D Asset a CG model by default, and the writer can change it', () => {
+    const s = s3();
+    expect(elementMethod(s, s.tags[0])).toBe('cg');
+    expect(animatable(s, s.tags[0])).toBe(true);
+    s.data.elements.anil = { method: 'practical', anim: '', status: 'not-started', file: '' };
+    expect(elementMethod(s, s.tags[0])).toBe('practical');
+  });
+
+  it('never suggests ADR: animation records dialogue in the booth', () => {
+    const s = s3();
+    expect(adrSuggested(s, s.scenes[0])).toBe(false);
+    expect(isVfxScene(s, s.scenes[1])).toBe(true);
+  });
+});
+
+describe('performance capture', () => {
+  const caps: TagItem[] = [tag('kai', 'vfx', 'KAI'), tag('mech', 'vfx', 'MECH')];
+  const d = emptyData();
+  d.elements.kai = { method: 'cg', anim: 'video-mocap', status: 'not-started', file: '' };
+  d.elements.mech = { method: 'cg', anim: 'keyframe', status: 'not-started', file: '' };
+
+  it('lists each scene a captured performer speaks in, with their lines', () => {
+    const rows = captureList(script(d, caps));
+    expect(rows.map((r) => [r.scene.number, r.tag.name, r.method, r.speeches, r.words])).toEqual([['1', 'KAI', 'video-mocap', 1, 1]]);
+  });
+
+  it('reports sessions and counts capture scenes; keyframed assets are not sessions', () => {
+    const report = captureReport(script(d, caps));
+    expect(report.rows).toEqual([['1', 'EXT. ROOFTOP - NIGHT', 'KAI', 'Video mocap', 1, 1]]);
+    expect(summarize(script(d, caps)).captureScenes).toBe(1);
+  });
+});
+
+describe('sound suggestions ignore titles and names in capitals', () => {
+  const scene = (...lines: string[]) => collectReportScenes({ type: 'doc', content: [heading('INT. OFFICE - DAY', 'o'), ...lines.map((l) => p('action', text(l)))] }, TIMING)[0];
+
+  it('skips a run of capitals and a line in capitals, keeps lone sound words', () => {
+    const s = scene('RJJ FILMS LOGO', 'The RJJ FILMS logo glitches. Tyres SCREECH and horns BLARE.');
+    expect(suggestionsFor({ tags: [] }, s, []).filter((x) => x.category === 'sound').map((x) => x.text)).toEqual(['SCREECH', 'BLARE']);
   });
 });

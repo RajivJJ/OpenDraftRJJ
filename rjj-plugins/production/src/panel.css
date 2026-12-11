@@ -19,7 +19,7 @@
 .rjjp-chip { background: transparent; color: var(--fd-text); border: 1px solid var(--fd-border); border-radius: 12px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .rjjp-chip:hover { background: var(--fd-overlay-subtle); }
 .rjjp-chip.on { background: var(--fd-accent); border-color: var(--fd-accent); color: #fff; }
-.rjjp-adr span { flex: 1; font-size: 12px; color: var(--fd-text-muted); }
+.rjjp-adr > span { flex: 1; font-size: 12px; color: var(--fd-text-muted); }
 .rjjp-element { display: flex; flex-direction: column; gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--fd-border); }
 .rjjp-asset { padding-left: 14px; }
 .rjjp-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
@@ -29,4 +29,5 @@
 .rjjp-suggestion { padding: 2px 0; }
 .rjjp-review { border: 1px solid var(--fd-accent); border-radius: 6px; padding: 8px; }
 .rjjp-review .rjjp-row { flex-wrap: wrap; }
-.rjjp-adr .rjjp-select { flex: none; min-width: 150px; }
+.rjjp-adr .rjjp-select { flex: none; width: auto; min-width: 175px; }
+.rjjp-production > span { font-size: 12px; color: var(--fd-text-muted); flex: none; }
