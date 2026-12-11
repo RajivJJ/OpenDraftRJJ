@@ -6,7 +6,7 @@ import { DEFAULT_PAGE_LAYOUT, DEFAULT_TAG_CATEGORIES, type TagItem } from '@core
 import { pmDoc } from '@core/test/screenplaySchema';
 import {
   adrSuggested, animatable, assetList, assetListReport, captureList, captureReport, compactData, elementMethod, emptyData,
-  formatPages, isVfxScene, missingExtraCategories, needsAdr, readData, sceneKey, sceneMethods, soundSpottingReport,
+  formatPages, isEmptyData, isVfxScene, mirrorTags, missingExtraCategories, moveTag, needsAdr, readData, sceneKey, sceneMethods, soundSpottingReport,
   suggestionsFor, summarize, vfxBreakdownReport, type Script,
 } from './model';
 import { findInScene } from './script';
@@ -232,5 +232,39 @@ describe('sound suggestions ignore titles and names in capitals', () => {
   it('skips a run of capitals and a line in capitals, keeps lone sound words', () => {
     const s = scene('RJJ FILMS LOGO', 'The RJJ FILMS logo glitches. Tyres SCREECH and horns BLARE.');
     expect(suggestionsFor({ tags: [] }, s, []).filter((x) => x.category === 'sound').map((x) => x.text)).toEqual(['SCREECH', 'BLARE']);
+  });
+});
+
+describe('tags in the file', () => {
+  it('reads the tag list, keeping only named tags with a category', () => {
+    const d = readData({ tags: { a: { name: ' Mech ', category: 'Visual Effects', new: true }, b: { name: '', category: 'Props' }, c: { name: 'Car' }, d: 'x' } });
+    expect(d.tags).toEqual({ a: { name: 'Mech', category: 'Visual Effects', new: true } });
+  });
+
+  it('mirrors every tag by name and category name', () => {
+    const tags = [tag('mech', 'vfx', 'MECH'), { ...tag('car', 'vehicles', 'CAR'), notes: 'red' }, tag('lost', 'no-such', 'X')];
+    const vfx = DEFAULT_TAG_CATEGORIES.find((c) => c.id === 'vfx')!.name;
+    const cars = DEFAULT_TAG_CATEGORIES.find((c) => c.id === 'vehicles')!.name;
+    expect(mirrorTags(tags, DEFAULT_TAG_CATEGORIES)).toEqual({ mech: { name: 'MECH', category: vfx }, car: { name: 'CAR', category: cars, notes: 'red' } });
+  });
+
+  it('counts a tag list alone as something to save', () => {
+    const d = emptyData();
+    expect(isEmptyData(d)).toBe(true);
+    d.tags.a = { name: 'A', category: 'Props' };
+    expect(isEmptyData(compactData(d))).toBe(false);
+  });
+
+  it('moves a new tag onto the one it joins, without doubling highlights', () => {
+    const d = emptyData();
+    const scene = { heading: 'EXT. ROOFTOP - NIGHT', dup: 0, index: 0 };
+    d.tags['new-1'] = { name: 'MECH', category: 'Visual Effects', new: true };
+    d.anchors['new-1'] = [{ scene, text: 'MECH', n: 0 }, { scene, text: 'mech', n: 1 }];
+    d.anchors.mech = [{ scene, text: 'MECH', n: 0 }];
+    d.elements['new-1'] = { method: 'cg', anim: '', status: 'modelling', file: '' };
+    moveTag(d, 'new-1', 'mech');
+    expect(d.anchors).toEqual({ mech: [{ scene, text: 'MECH', n: 0 }, { scene, text: 'mech', n: 1 }] });
+    expect(d.elements.mech?.method).toBe('cg');
+    expect(d.tags['new-1']).toBeUndefined();
   });
 });
