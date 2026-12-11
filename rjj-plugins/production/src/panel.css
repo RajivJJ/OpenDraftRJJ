@@ -31,3 +31,13 @@
 .rjjp-review .rjjp-row { flex-wrap: wrap; }
 .rjjp-adr .rjjp-select { flex: none; width: auto; min-width: 175px; }
 .rjjp-production > span { font-size: 12px; color: var(--fd-text-muted); flex: none; }
+.rjjp-kitsu { border-top: 1px solid var(--fd-border); padding-top: 10px; }
+.rjjp-kitsu .rjjp-input { width: 100%; box-sizing: border-box; }
+.rjjp-plan { display: flex; flex-direction: column; gap: 6px; font-size: 12px; background: var(--fd-overlay-subtle); border-radius: 6px; padding: 8px; }
+.rjjp-plan-list { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow-y: auto; }
+.rjjp-badge { flex: none; font-size: 11px; padding: 1px 6px; border-radius: 8px; border: 1px solid var(--fd-border); color: var(--fd-text-muted); }
+.rjjp-badge.create { border-color: var(--fd-accent); color: var(--fd-accent); }
+.rjjp-badge.update { border-color: #c9a227; color: #c9a227; }
+.rjjp-error { font-size: 12px; color: #e06c6c; }
+.rjjp-primary { background: var(--fd-accent); border-color: var(--fd-accent); color: #fff; }
+.rjjp-btn:disabled { opacity: 0.5; cursor: default; }

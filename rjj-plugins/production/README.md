@@ -48,6 +48,33 @@ The plugin's data is kept inside the script by core, so it survives save,
   for every scene they speak or appear in, with their speeches and words —
   the sessions to book. Tag the character by name (e.g. ANIL) as a 3D Asset.
 
+## Send to Kitsu
+
+At the bottom of the panel. Connect with Kitsu's address (self-hosted:
+`http://localhost:8012`), your email and password — the password is used to
+log in and never saved; the session lasts until RJJ Draft closes.
+
+Choose the production, **Check what will be sent**, then **Send**:
+
+- **Sequences** from the script's outermost sections (`# Sequence 1: The
+  Commute` → **SQ010**, description "The Commute"); with no sections, one
+  sequence per scene. Numbered SQ010, SQ020 … in order.
+- **Assets**: every element built in 3D, named by type prefix — `CHR_Anil`,
+  `ENV_Server_City`, `PRP_…`, `FX_…`. The type is guessed (characters from
+  dialogue and the Cast category, effects from FX categories and simulation)
+  and can be set per element in the panel. A tag already named `CHR_Nexus`
+  is used as it is. Description: the tag's notes, method, animation, file and
+  the sequences and scenes it appears in.
+- **Tasks** for each new asset, one per asset step of the production, set
+  from its build status: *Rigging* with steps Modeling → Shading → Rigging
+  means Modeling and Shading done, Rigging in progress.
+- **Sending again** updates the same items — even after renaming — and
+  creates only what is new. Assets already in Kitsu keep their task statuses:
+  from then on progress is tracked there.
+
+Shots come from previs (stage 2). The web version cannot reach a Kitsu
+without cross-origin permission; the desktop app can.
+
 ## Writing in another program (Hermes, a text editor)
 
 A `.fountain` file holds no tag highlights and no scene ids, so reading back
@@ -97,6 +124,7 @@ Elsewhere: `OPENDRAFT_PLUGINS=$PWD/rjj-plugins/production/src/register.tsx front
 
 ```bash
 npm test          # the plugin's tests, on core's test runner
+KITSU_TEST_URL=http://localhost:8012 npm test   # also sends a sample to a real Kitsu
 npm run typecheck # against core's own source
 ```
 
