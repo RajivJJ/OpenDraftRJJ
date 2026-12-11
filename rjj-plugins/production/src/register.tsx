@@ -19,7 +19,7 @@ const openPanel = () =>
 pluginRegistry.register({
   id: PLUGIN_ID,
   name: 'RJJ Production',
-  version: '0.3.0',
+  version: '0.4.0',
   // Keeps tags and scene decisions attached when the script's file is
   // rewritten by another program (anchors.ts).
   init: (ctx) => {

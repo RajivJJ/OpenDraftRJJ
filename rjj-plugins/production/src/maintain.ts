@@ -14,18 +14,30 @@
 import type { Editor } from '@tiptap/core';
 import { useEditorStore } from '@core/stores/editorStore';
 import { pluginRegistry } from '@core/plugins/registry';
-import { PLUGIN_ID, readData, sceneKey } from './model';
+import { mirrorTags, PLUGIN_ID, readData, sceneKey } from './model';
 import { collectAnchors, countAnchors, mergeReview, planRestore, reconcileScenes, tagReview } from './anchors';
-import { readScript, restoreHighlights, writeData } from './script';
+import { adoptNewTags, readScript, restoreHighlights, writeData } from './script';
 
 export function maintain(editor: Editor): void {
   if (editor.isDestroyed || !editor.isEditable) return;
-  const json = editor.getJSON();
+  let json = editor.getJSON();
   const script = readScript(json);
-  const liveTags = new Set(script.tags.map((t) => t.id));
   const data = structuredClone(script.data);
-  const found = collectAnchors(json, script.scenes);
+  // Tags Hermes or Claude added to the file become the script's own first.
+  const adopted = adoptNewTags(data);
+  const liveTags = new Set(useEditorStore.getState().tags.map((t) => t.id));
+  let found = collectAnchors(json, script.scenes);
   const added = [];
+
+  if (adopted.length && countAnchors(found) > 0) {
+    // The rest of the highlights are in place; put back only the new tags'.
+    const only = { ...data, anchors: Object.fromEntries(adopted.filter((id) => data.anchors[id]).map((id) => [id, data.anchors[id]])) };
+    const plan = planRestore(script.scenes, only, new Set(adopted));
+    const missed = restoreHighlights(editor, script.scenes, plan.targets);
+    added.push(...plan.review, ...missed.map((m) => tagReview(m.tagId, m.scene.heading.toUpperCase(), m.text)));
+    json = editor.getJSON();
+    found = collectAnchors(json, script.scenes);
+  }
 
   if (countAnchors(found) === 0 && Object.keys(data.anchors).some((id) => liveTags.has(id))) {
     // Read back from a file that holds no highlights: put them back.
@@ -52,6 +64,8 @@ export function maintain(editor: Editor): void {
     if (!script.scenes.some((s) => sceneKey(s) === key) && !data.review.some((r) => r.kind === 'scene' && r.ref === key)) delete data.scenes[key];
   }
   data.count = script.scenes.length;
+  const store = useEditorStore.getState();
+  data.tags = mirrorTags(store.tags, store.tagCategories);
   writeData(data);
 }
 

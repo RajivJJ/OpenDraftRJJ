@@ -173,6 +173,24 @@ export interface KitsuLink {
   sequences: Record<string, string>;
 }
 
+/**
+ * A tag as the file shows it to other programs. RJJ Draft keeps its tags in
+ * its library, which a .fountain file never sees; this copy lets Hermes or
+ * Claude read the breakdown by name, and add tags of their own.
+ */
+export interface TagMirror {
+  name: string;
+  /** The category's name, as the Tags panel shows it ("Props", "3D Asset"). */
+  category: string;
+  notes?: string;
+  /**
+   * Written by another program: RJJ Draft has not seen this tag yet. On
+   * opening, it makes the tag its own (or joins it to an existing tag with
+   * the same name and category) and highlights its words.
+   */
+  new?: true;
+}
+
 export interface BreakdownData {
   v: 1;
   /** Keyed by {@link sceneKey}. */
@@ -186,9 +204,11 @@ export interface BreakdownData {
   count?: number;
   production: ProductionType;
   kitsu?: KitsuLink;
+  /** Keyed by tag id: the script's tags by name, for other programs (see {@link TagMirror}). */
+  tags: Record<string, TagMirror>;
 }
 
-export const emptyData = (): BreakdownData => ({ v: 1, scenes: {}, elements: {}, anchors: {}, review: [], production: 'live' });
+export const emptyData = (): BreakdownData => ({ v: 1, scenes: {}, elements: {}, anchors: {}, review: [], production: 'live', tags: {} });
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const sceneMethodIds: ReadonlySet<string> = new Set(SCENE_METHODS.map((m) => m.id));
@@ -236,6 +256,17 @@ export function readData(raw: unknown): BreakdownData {
       out.review.push({ id: r.id, kind: r.kind, ref: r.ref, heading: String(r.heading ?? ''), detail: String(r.detail ?? '') });
     }
   }
+  if (isObject(raw.tags)) {
+    for (const [id, t] of Object.entries(raw.tags)) {
+      if (!isObject(t) || typeof t.name !== 'string' || !t.name.trim() || typeof t.category !== 'string' || !t.category.trim()) continue;
+      out.tags[id] = {
+        name: t.name.trim().slice(0, 80),
+        category: t.category.trim(),
+        ...(typeof t.notes === 'string' && t.notes ? { notes: t.notes } : {}),
+        ...(t.new === true ? { new: true as const } : {}),
+      };
+    }
+  }
   if (isObject(raw.elements)) {
     for (const [key, value] of Object.entries(raw.elements)) {
       if (!isObject(value)) continue;
@@ -271,6 +302,41 @@ export function compactData(data: BreakdownData): BreakdownData {
   if (data.count !== undefined) out.count = data.count;
   out.production = data.production;
   if (data.kitsu) out.kitsu = data.kitsu;
+  out.tags = data.tags;
+  return out;
+}
+
+/** True when the data holds nothing worth writing into the script. */
+export const isEmptyData = (d: BreakdownData): boolean =>
+  !Object.keys(d.scenes).length && !Object.keys(d.elements).length && !Object.keys(d.anchors).length
+  && !d.review.length && d.production === 'live' && !Object.keys(d.tags).length;
+
+/** Moves everything stored for one tag id to another — a tag another program added, now RJJ Draft's own. */
+export function moveTag(data: BreakdownData, from: string, to: string): void {
+  if (from === to) return;
+  const anchors = data.anchors[from];
+  if (anchors) {
+    const kept = data.anchors[to] ?? [];
+    const same = (a: Anchor, b: Anchor) => a.text.toLowerCase() === b.text.toLowerCase() && a.n === b.n && a.scene.heading === b.scene.heading && a.scene.dup === b.scene.dup;
+    data.anchors[to] = [...kept, ...anchors.filter((a) => !kept.some((k) => same(a, k)))];
+    delete data.anchors[from];
+  }
+  if (data.elements[from]) {
+    if (!data.elements[to]) data.elements[to] = data.elements[from];
+    delete data.elements[from];
+  }
+  delete data.tags[from];
+}
+
+/** The tags as the file shows them: every tag of the script, by name and category name. */
+export function mirrorTags(tags: TagItem[], categories: TagCategory[]): Record<string, TagMirror> {
+  const out: Record<string, TagMirror> = {};
+  for (const t of tags) {
+    const category = categories.find((c) => c.id === t.categoryId)?.name;
+    const name = (t.name || t.text).trim();
+    if (!category || !name) continue;
+    out[t.id] = { name, category, ...(t.notes ? { notes: t.notes } : {}) };
+  }
   return out;
 }
 

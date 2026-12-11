@@ -98,6 +98,12 @@ The data lives in a hidden block at the end of the `.fountain` file
 (`/* OpenDraft plugin data … */`); a program rewriting the file should keep
 it. If it is lost, RJJ Draft falls back to the copy in its library.
 
+The block also lists the script's tags by name and category, so other
+programs can read the breakdown. Hermes or Claude can add tags of their own
+through the RJJ Draft MCP server (`rjj-plugins/mcp`): a tag written there is
+marked new, and RJJ Draft makes it its own and highlights its words the next
+time it opens or reloads the file.
+
 ## Reports
 
 Tools → Analytics → Reports, with CSV and PDF export:

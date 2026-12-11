@@ -10,7 +10,7 @@ import { useEditorStore } from '@core/stores/editorStore';
 import { collectReportScenes, type ReportScene } from '@core/utils/scriptReports';
 import { activeTimingOptions } from '@core/utils/scriptTiming';
 import { pluginRegistry } from '@core/plugins/registry';
-import { categoryNamed, PLUGIN_ID, readData, compactData, type BreakdownData, type Script } from './model';
+import { categoryNamed, EXTRA_CATEGORIES, moveTag, PLUGIN_ID, readData, compactData, isEmptyData, type BreakdownData, type Script } from './model';
 import { wordMatches, type RestoreTarget } from './anchors';
 
 /** The script as the panel and reports see it, read from a document's JSON. */
@@ -31,8 +31,7 @@ export function readScript(docJson: Parameters<typeof collectReportScenes>[0]): 
  */
 export function writeData(data: BreakdownData): void {
   const compact = compactData(data);
-  const empty = !Object.keys(compact.scenes).length && !Object.keys(compact.elements).length
-    && !Object.keys(compact.anchors).length && !compact.review.length && compact.production === 'live';
+  const empty = isEmptyData(compact);
   const stored = pluginRegistry.getDocumentData(PLUGIN_ID);
   if (empty ? stored === undefined : JSON.stringify(stored) === JSON.stringify(compact)) return;
   pluginRegistry.setDocumentData(PLUGIN_ID, empty ? undefined : compact);
@@ -114,6 +113,37 @@ export function tagWords(editor: Editor, range: { from: number; to: number }, ca
     return null;
   }
   return tagId;
+}
+
+/** A colour for a category another program named that the script does not have yet. */
+const NEW_CATEGORY_COLOR = '#8d99ae';
+
+/**
+ * Makes the tags another program wrote into the file (marked `new`) the
+ * script's own: joins each to the tag with the same name and category, or
+ * adds it, and moves its highlights and breakdown to that tag. Returns the
+ * ids they have now, so their highlights can be put back.
+ */
+export function adoptNewTags(data: BreakdownData): string[] {
+  const adopted: string[] = [];
+  for (const [id, t] of Object.entries(data.tags)) {
+    if (!t.new) continue;
+    const store = useEditorStore.getState();
+    if (store.tags.some((x) => x.id === id)) { delete t.new; continue; }
+    let category = categoryNamed(store.tagCategories, t.category);
+    if (!category) {
+      const extra = EXTRA_CATEGORIES.find((c) => c.name.toLowerCase() === t.category.toLowerCase());
+      const catId = store.addTagCategory(extra?.name ?? t.category, extra?.color ?? NEW_CATEGORY_COLOR);
+      category = useEditorStore.getState().tagCategories.find((c) => c.id === catId);
+      if (!category) continue;
+    }
+    const name = t.name.trim();
+    const existing = useEditorStore.getState().tags.find((x) => x.categoryId === category.id && (x.name || x.text).trim().toUpperCase() === name.toUpperCase());
+    const tagId = existing?.id ?? store.addTag({ categoryId: category.id, text: name, name, notes: t.notes ?? '', sceneId: null, elementType: 'action' });
+    moveTag(data, id, tagId);
+    adopted.push(tagId);
+  }
+  return adopted;
 }
 
 /** Adds the plugin's extra categories the script does not have yet. */
