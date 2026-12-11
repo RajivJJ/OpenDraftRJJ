@@ -7,14 +7,15 @@ import { showToast } from '@core/components/Toast';
 // system's colours and comes out blank in the dark theme (core issue #138).
 import Select from '@core/components/Select';
 import {
-  ANIMATION_METHODS, ASSET_STATUSES, ELEMENT_METHODS, PLUGIN_ID, PRODUCTION_TYPES, SCENE_METHODS,
-  adrSuggested, animatable, elementEntry, elementMethod, formatPages, missingExtraCategories, needsAsset, sceneEntry, sceneKey,
+  ANIMATION_METHODS, ASSET_KINDS, ASSET_STATUSES, ELEMENT_METHODS, PLUGIN_ID, PRODUCTION_TYPES, SCENE_METHODS,
+  adrSuggested, animatable, assetKind, elementEntry, elementMethod, formatPages, missingExtraCategories, needsAsset, sceneEntry, sceneKey,
   sceneMethods, sceneTags, suggestionsFor, summarize,
-  type AnimationMethod, type AssetStatus, type BreakdownData, type ElementEntry, type ElementMethod, type ProductionType,
+  type AnimationMethod, type AssetKind, type AssetStatus, type BreakdownData, type ElementEntry, type ElementMethod, type ProductionType,
   type ReviewItem, type SceneMethod, type Script, type Suggestion,
 } from './model';
 import { addCategories, findInScene, goToScene, readScript, sceneAtCursor, tagSelectionWith, tagWords, writeData } from './script';
 import { normHeading } from './anchors';
+import KitsuSection from './kitsu/KitsuSection';
 import './panel.css';
 
 /** Re-reads the script after edits settle, and whenever tags or plugin data change. */
@@ -280,6 +281,16 @@ export default function BreakdownPanel({ editor }: { editor: Editor | null }) {
                     )}
                     {asset && (
                       <div className="rjjp-row rjjp-asset">
+                        <span className="rjjp-hint">Type</span>
+                        <Select className="rjjp-select rjjp-grow" value={el.kind ?? ''} aria-label="Asset type"
+                          onChange={(e) => setElement(tag.id, { kind: (e.target.value || undefined) as AssetKind | undefined })}>
+                          <option value="">{`${ASSET_KINDS.find((k) => k.id === assetKind(script, tag))?.label} · guessed`}</option>
+                          {ASSET_KINDS.map((k) => <option key={k.id} value={k.id}>{`${k.label} (${k.prefix}_)`}</option>)}
+                        </Select>
+                      </div>
+                    )}
+                    {asset && (
+                      <div className="rjjp-row rjjp-asset">
                         <Select className="rjjp-select" value={el.status} aria-label="Asset status"
                           onChange={(e) => setElement(tag.id, { status: e.target.value as AssetStatus })}>
                           {ASSET_STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
@@ -293,6 +304,8 @@ export default function BreakdownPanel({ editor }: { editor: Editor | null }) {
                 );
               })}
             </div>
+
+            <KitsuSection editor={editor} script={script} update={update} />
 
             {suggestions.length > 0 && (
               <div className="rjjp-section">

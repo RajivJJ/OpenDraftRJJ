@@ -72,6 +72,15 @@ export type AnimationMethod = (typeof ANIMATION_METHODS)[number]['id'];
 /** Methods that need a capture session with the performer. */
 export const CAPTURE_METHODS: ReadonlySet<string> = new Set(['video-mocap', 'suit-mocap', 'facial', 'performance']);
 
+/** Kitsu's asset types, with the prefix each asset name carries (CHR_Anil, ENV_Server_City). */
+export const ASSET_KINDS = [
+  { id: 'character', label: 'Character', prefix: 'CHR', kitsu: 'Character' },
+  { id: 'environment', label: 'Environment', prefix: 'ENV', kitsu: 'Environment' },
+  { id: 'prop', label: 'Prop', prefix: 'PRP', kitsu: 'Prop' },
+  { id: 'fx', label: 'FX', prefix: 'FX', kitsu: 'FX' },
+] as const;
+export type AssetKind = (typeof ASSET_KINDS)[number]['id'];
+
 export const ASSET_STATUSES = [
   { id: 'not-started', label: 'Not started' },
   { id: 'modelling', label: 'Modelling' },
@@ -150,6 +159,18 @@ export interface ElementEntry {
   status: AssetStatus;
   /** Path or name of the asset's file (.usd, .abc, .blend, .hip …). */
   file: string;
+  /** Kitsu asset type; '' means guess it (see guessKind). */
+  kind?: AssetKind;
+}
+
+/** What has been sent to Kitsu, so a later send updates the same items instead of adding new ones. */
+export interface KitsuLink {
+  /** The production's name in Kitsu. */
+  production: string;
+  /** Tag id → Kitsu asset id. */
+  assets: Record<string, string>;
+  /** Sequence code (SQ010) → Kitsu sequence id. */
+  sequences: Record<string, string>;
 }
 
 export interface BreakdownData {
@@ -164,6 +185,7 @@ export interface BreakdownData {
   /** How many scenes the script had when last seen; lets a renamed heading be matched by position. */
   count?: number;
   production: ProductionType;
+  kitsu?: KitsuLink;
 }
 
 export const emptyData = (): BreakdownData => ({ v: 1, scenes: {}, elements: {}, anchors: {}, review: [], production: 'live' });
@@ -173,6 +195,9 @@ const sceneMethodIds: ReadonlySet<string> = new Set(SCENE_METHODS.map((m) => m.i
 const elementMethodIds: ReadonlySet<string> = new Set(ELEMENT_METHODS.map((m) => m.id));
 const statusIds: ReadonlySet<string> = new Set(ASSET_STATUSES.map((s) => s.id));
 const animIds: ReadonlySet<string> = new Set(ANIMATION_METHODS.map((m) => m.id));
+const kindIds: ReadonlySet<string> = new Set(ASSET_KINDS.map((k) => k.id));
+const readIdMap = (v: unknown): Record<string, string> =>
+  isObject(v) ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string')) : {};
 
 /** Whatever the script holds under this plugin, made safe to use. Unknown values are dropped. */
 export function readData(raw: unknown): BreakdownData {
@@ -202,6 +227,9 @@ export function readData(raw: unknown): BreakdownData {
   }
   if (typeof raw.count === 'number' && raw.count >= 0) out.count = Math.floor(raw.count);
   if (raw.production === 'full-cg') out.production = 'full-cg';
+  if (isObject(raw.kitsu) && typeof raw.kitsu.production === 'string') {
+    out.kitsu = { production: raw.kitsu.production, assets: readIdMap(raw.kitsu.assets), sequences: readIdMap(raw.kitsu.sequences) };
+  }
   if (Array.isArray(raw.review)) {
     for (const r of raw.review) {
       if (!isObject(r) || (r.kind !== 'tag' && r.kind !== 'scene') || typeof r.id !== 'string' || typeof r.ref !== 'string') continue;
@@ -216,6 +244,7 @@ export function readData(raw: unknown): BreakdownData {
         anim: typeof value.anim === 'string' && animIds.has(value.anim) ? (value.anim as AnimationMethod) : '',
         status: typeof value.status === 'string' && statusIds.has(value.status) ? (value.status as AssetStatus) : 'not-started',
         file: typeof value.file === 'string' ? value.file : '',
+        ...(typeof value.kind === 'string' && kindIds.has(value.kind) ? { kind: value.kind as AssetKind } : {}),
       };
     }
   }
@@ -235,12 +264,13 @@ export function compactData(data: BreakdownData): BreakdownData {
     if (s.methods.length || s.adr !== null || s.set) out.scenes[k] = s;
   }
   for (const [k, e] of Object.entries(data.elements)) {
-    if (e.method || e.anim || e.file.trim() || e.status !== 'not-started') out.elements[k] = e;
+    if (e.method || e.anim || e.kind || e.file.trim() || e.status !== 'not-started') out.elements[k] = e;
   }
   for (const [k, a] of Object.entries(data.anchors)) if (a.length) out.anchors[k] = a;
   out.review = data.review;
   if (data.count !== undefined) out.count = data.count;
   out.production = data.production;
+  if (data.kitsu) out.kitsu = data.kitsu;
   return out;
 }
 
@@ -308,6 +338,22 @@ export function elementMethod(script: Pick<Script, 'categories' | 'data'>, tag: 
 /** Whether this element has to be built in 3D: its method says so, or it is tagged 3D Asset. */
 export function needsAsset(script: Pick<Script, 'categories' | 'data'>, tag: TagItem): boolean {
   return ASSET_METHODS.has(elementMethod(script, tag)) || is3dCategory(script.categories, tag.categoryId);
+}
+
+/**
+ * The Kitsu asset type an element is sent as: the writer's choice, or a guess
+ * from its category, method and whether it speaks or appears as a character.
+ */
+export function assetKind(script: Pick<Script, 'categories' | 'data' | 'scenes'>, tag: TagItem): AssetKind {
+  const own = elementEntry(script.data, tag.id).kind;
+  if (own) return own;
+  const key = characterKey(nameOf(tag));
+  const isCharacter = script.scenes.some((s) => s.speakers.some((n) => characterKey(n) === key) || s.present.some((n) => characterKey(n) === key));
+  if (isCharacter || ['cast', 'extras', 'stunts', 'animals'].includes(tag.categoryId)) return 'character';
+  if (['set-dressing', 'greenery'].includes(tag.categoryId)) return 'environment';
+  const m = elementMethod(script, tag);
+  if (m === 'sim' || ['vfx', 'special-effects', 'mechanical-fx', 'optical-fx'].includes(tag.categoryId)) return m === 'cg' ? 'prop' : 'fx';
+  return 'prop';
 }
 
 /** Whether the element can be animated, and so has an animation method to choose. */
